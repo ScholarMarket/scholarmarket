@@ -3407,3 +3407,6 @@ fn batch_returns_false_after_entitlement_revoked() {
     let after = client.check_entitlements_batch(&ids, &buyer);
     assert!(!after.get_unchecked(0), "should not be entitled after refund");
 }
+
+mod budget;
+mod budget_support;

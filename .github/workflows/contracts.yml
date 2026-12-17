@@ -35,7 +35,7 @@ jobs:
         shell: bash
         run: |
           shopt -s nullglob globstar
-          files=(..soroban/**/Cargo.toml)
+          files=(**/Cargo.toml)
           if [ "${#files[@]}" -gt 0 ]; then
             echo "present=true" >> "$GITHUB_OUTPUT"
           else
@@ -55,11 +55,6 @@ jobs:
         with:
           workspaces: |
             soroban -> soroban/target
-
-      - name: Run Soroban tests
-        if: steps.detect_soroban.outputs.present == 'true'
-        working-directory: soroban
-        run: cargo test --workspace --all-targets
 
       - name: Verify Soroban test snapshots are up to date
         if: steps.detect_soroban.outputs.present == 'true'
@@ -99,9 +94,6 @@ jobs:
             fi
           fi
 
-      - name: Check Soroban formatting
-        if: steps.detect_soroban.outputs.present == 'true'
-        working-directory: soroban
       - name: Check formatting
         if: steps.detect.outputs.present == 'true'
         run: cargo fmt --all -- --check
@@ -113,6 +105,12 @@ jobs:
       - name: Run contract tests
         if: steps.detect.outputs.present == 'true'
         run: cargo test --workspace --all-targets
+
+      # Fails when a main entry point costs >10% more CPU or memory than its
+      # recorded baseline. See soroban/BUDGET_REGRESSION.md.
+      - name: Run resource budget regression tests
+        if: steps.detect.outputs.present == 'true'
+        run: cargo test --workspace --lib budget_ -- --nocapture --test-threads=1
 
       - name: Run Clippy (report warnings)
         if: steps.detect.outputs.present == 'true'

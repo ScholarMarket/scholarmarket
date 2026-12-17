@@ -226,6 +226,14 @@ Run tests with:
 ./run-tests.sh
 ```
 
+### Resource budget regression tests
+
+`register_material`, `update_sale_terms`, `purchase` and `refund_purchase` have
+CPU and memory budget tests that fail when a call becomes more than 10% more
+expensive than its recorded baseline. See
+[BUDGET_REGRESSION.md](./BUDGET_REGRESSION.md) for how to run them and how to
+update the thresholds on purpose.
+
 ## Development
 
 ### Adding New Tests
