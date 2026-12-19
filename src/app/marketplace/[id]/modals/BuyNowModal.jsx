@@ -5,7 +5,7 @@ import Image from "next/image";
 import { AnimatePresence, motion } from "framer-motion";
 import { FaExclamationTriangle, FaTimes } from "react-icons/fa";
 import { useWallet } from "@/hooks/useWallet";
-import CheckoutReceiptModal from "../../../../../components/modals/CheckoutReceiptModal";
+import CheckoutReceiptModal from "@/components/checkout/CheckoutReceiptModal";
 import ConnectWalletModal from "./ConnectWalletModal";
 import TransactionStatusPanel from "@/components/transactions/TransactionStatusPanel";
 import { useCreatePurchase, useStartAccessRequest } from "@/hooks/api/usePurchases";
