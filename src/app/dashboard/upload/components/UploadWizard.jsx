@@ -21,7 +21,7 @@ import TransactionStatusPanel from "@/components/transactions/TransactionStatusP
 import { useTransactionCenter } from "@/providers/TransactionProvider";
 import { TransactionStatus } from "@/lib/transactions/transaction";
 import { isUploadChain } from "@/lib/web3/chains";
-import { MAX_FILE_SIZE_BYTES, MAX_THUMBNAIL_SIZE_BYTES } from "@/lib/materials/uploadLimits";
+import { useUploadWizard } from "../hooks/useUploadWizard";
 
 const contractAddress = process.env.NEXT_PUBLIC_UPLOAD_CONTRACT_ADDRESS ?? "0x3f48520ca0d8d51345b416b5a3e083dac8790f55";
 
@@ -48,20 +48,38 @@ export default function UploadWizard() {
   const receipt = null;
   const switchChainAsync = async () => {};
 
-  const [currentStep, setCurrentStep] = useState(1);
-
-  // Form state
-  const [title, setTitle] = useState("");
-  const [description, setDescription] = useState("");
-  const [category, setCategory] = useState("");
-  const [subject, setSubject] = useState("");
-  const [price, setPrice] = useState("");
-  const [usageRights, setUsageRights] = useState("Standard License (download only)");
-  const [visibility, setVisibility] = useState("public");
-  const [docFile, setDocFile] = useState(null);
-  const [docFileName, setDocFileName] = useState(null);
-  const [thumbFile, setThumbFile] = useState(null);
-  const [thumbPreview, setThumbPreview] = useState(null);
+  const {
+    currentStep,
+    setCurrentStep,
+    title,
+    setTitle,
+    description,
+    setDescription,
+    category,
+    setCategory,
+    subject,
+    setSubject,
+    price,
+    setPrice,
+    usageRights,
+    setUsageRights,
+    visibility,
+    setVisibility,
+    docFile,
+    setDocFile,
+    docFileName,
+    thumbFile,
+    thumbPreview,
+    error,
+    setError,
+    errorType,
+    setErrorType,
+    handleDocChange,
+    handleThumbChange,
+    validateStep,
+    handleNext,
+    handlePrevious,
+  } = useUploadWizard({ totalSteps: STEPS.length });
 
   // Taxonomy (non-critical — dropdowns stay empty if it fails to load)
   const { data: taxonomy } = useSubjects();
@@ -70,8 +88,6 @@ export default function UploadWizard() {
 
   // Workflow state
   const [workflowState, setWorkflowState] = useState("idle"); // idle | uploading | minting | success | failed
-  const [error, setError] = useState(null);
-  const [errorType, setErrorType] = useState(null);
   const [mintResult, setMintResult] = useState(null);
   const [uploadProgress, setUploadProgress] = useState(0);
   const [uploadResult, setUploadResult] = useState(null);
@@ -82,90 +98,11 @@ export default function UploadWizard() {
 
   const chainMismatch = false;
 
-  const handleDocChange = (e) => {
-    const file = e.target.files?.[0];
-    if (file) {
-      setDocFile(file);
-      setDocFileName(file.name);
-    }
-  };
-
-  const handleThumbChange = (e) => {
-    const file = e.target.files?.[0];
-    if (file) {
-      setThumbFile(file);
-      setThumbPreview(URL.createObjectURL(file));
-    }
-  };
-
   const handleSwitchChain = async () => {
     // Legacy EVM chain switch logic removed.
     // For Stellar, network switching is handled by the wallet itself.
     setError("Please switch your wallet network to Stellar Testnet.");
     setErrorType("chain");
-  };
-
-  const validateStep = (step) => {
-    switch (step) {
-      case 1:
-        if (!docFile) {
-          setError("Please upload a document file.");
-          return false;
-        }
-        if (docFile.size > MAX_FILE_SIZE_BYTES) {
-          setError(`Document file size exceeds the ${MAX_FILE_SIZE_BYTES / 1024 / 1024}MB limit. Please select a smaller file.`);
-          return false;
-        }
-        const docExt = docFile.name.substring(docFile.name.lastIndexOf(".")).toLowerCase();
-        const ALLOWED_DOC_EXTENSIONS = [".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".txt", ".zip"];
-        if (!ALLOWED_DOC_EXTENSIONS.includes(docExt)) {
-          setError("Unsupported file format. Please upload a PDF, Word, Excel, PowerPoint, Text, or ZIP file.");
-          return false;
-        }
-        if (thumbFile) {
-          if (thumbFile.size > MAX_THUMBNAIL_SIZE_BYTES) {
-            setError("Thumbnail size exceeds the 5MB limit. Please select a smaller image.");
-            return false;
-          }
-          const thumbExt = thumbFile.name.substring(thumbFile.name.lastIndexOf(".")).toLowerCase();
-          const ALLOWED_THUMB_EXTENSIONS = [".jpg", ".jpeg", ".png", ".webp"];
-          if (!ALLOWED_THUMB_EXTENSIONS.includes(thumbExt)) {
-            setError("Unsupported thumbnail type. Please upload a JPG, PNG, or WEBP image.");
-            return false;
-          }
-        }
-        return true;
-      case 2:
-        if (!title.trim()) {
-          setError("Please enter a document title.");
-          return false;
-        }
-        return true;
-      case 3:
-        return true; // All fields optional
-      case 4:
-        return true; // Review step
-      default:
-        return true;
-    }
-  };
-
-  const handleNext = () => {
-    setError(null);
-    setErrorType(null);
-    
-    if (validateStep(currentStep)) {
-      if (currentStep < STEPS.length) {
-        setCurrentStep(currentStep + 1);
-      }
-    }
-  };
-
-  const handlePrevious = () => {
-    setError(null);
-    if (currentStep > 1) {
-      setCurrentStep(currentStep - 1);
-    }
   };
 
 
