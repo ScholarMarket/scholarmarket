@@ -548,7 +548,7 @@ export default function CreatorProfilePage({ address: initialAddress, initialPro
                                   }`}
                                 >
                                   <FaExchangeAlt className="w-2.5 h-2.5" />
-                                  {isAlreadyInComp ? 'Contrasted' : 'Contrast'}
+                                  {isAlreadyInComp ? 'Added' : 'Add to Compare'}
                                 </button>
 
                                 {/* Cart button */}

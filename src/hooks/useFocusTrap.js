@@ -22,6 +22,8 @@ export default function useFocusTrap(isActive, onClose) {
 
     useEffect(() => {
         if (isActive) {
+            if (!modalRef.current) return undefined;
+
             // Save the element that triggered the modal
             triggerRef.current = document.activeElement;
 
@@ -73,7 +75,7 @@ export default function useFocusTrap(isActive, onClose) {
 
             return () => {
                 document.removeEventListener('keydown', handleKeyDown);
-                if (triggerRef.current) triggerRef.current.focus();
+                if (triggerRef.current?.isConnected) triggerRef.current.focus();
             };
         }
     }, [isActive]);

@@ -13,6 +13,7 @@ import CompareTray from "@/components/CompareTray";
 import RouteFocusManager from "@/components/RouteFocusManager";
 import SessionExpiredModal from "@/components/SessionExpiredModal";
 import { headers } from "next/headers";
+import { OfflineStatusBanner, ServiceWorkerRegistration } from "@/components/OfflineSupport";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -26,8 +27,8 @@ const geistMono = Geist_Mono({
 
 export const metadata = {
   title: "ScholarMarket - Decentralized Educational Materials Sharing",
-  description:
-    "Share and monetize your educational materials on the blockchain with ScholarMarket",
+  description: "Share and monetize your educational materials on the blockchain with ScholarMarket",
+  manifest: "/manifest.webmanifest",
   icons: {
     icon: "/logo.png", // general favicon
     shortcut: "/logo.png", // legacy shortcut icon
@@ -65,6 +66,8 @@ export default async function RootLayout({ children }) {
         >
           Skip to main content
         </a>
+        <OfflineStatusBanner />
+        <ServiceWorkerRegistration />
         <RouteFocusManager />
         <ReducedMotionProvider>
           <QueryProvider>

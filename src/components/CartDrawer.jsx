@@ -6,6 +6,7 @@ import { FaTimes, FaShoppingCart, FaTrash, FaMailBulk } from 'react-icons/fa';
 import Image from 'next/image';
 import { useCart } from '@/hooks/useCart';
 import { useWallet } from '@/hooks/useWallet';
+import useFocusTrap from '@/hooks/useFocusTrap';
 import CheckoutInvoice from '@/components/CheckoutInvoice';
 
 export default function CartDrawer() {
@@ -19,6 +20,7 @@ export default function CartDrawer() {
   } = useCart();
 
   const { isConnected, connect } = useWallet();
+  const drawerRef = useFocusTrap(isCartOpen, () => setIsCartOpen(false));
   const [email, setEmail] = useState('');
   const [isCheckingOut, setIsCheckingOut] = useState(false);
   const [promoCode, setPromoCode] = useState(null);
@@ -57,6 +59,12 @@ export default function CartDrawer() {
 
           {/* Slide-out Drawer Panel */}
           <motion.div
+            ref={drawerRef}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="cart-drawer-title"
+            aria-describedby="cart-drawer-description"
+            tabIndex={-1}
             initial={{ x: '100%' }}
             animate={{ x: 0 }}
             exit={{ x: '100%' }}
@@ -75,10 +83,10 @@ export default function CartDrawer() {
                   )}
                 </div>
                 <div>
-                  <h3 className="text-base font-bold text-slate-800 dark:text-slate-100">
+                  <h3 id="cart-drawer-title" className="text-base font-bold text-slate-800 dark:text-slate-100">
                     Your Learning Drawer
                   </h3>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                  <p id="cart-drawer-description" className="text-xs text-slate-600 dark:text-slate-300">
                     Compile selections for a single transaction
                   </p>
                 </div>
