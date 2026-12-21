@@ -66,8 +66,41 @@ export async function applyIndexedEvent(db, event, { now = new Date(), enqueue =
 
   if (event.type === "purchase.completed") {
     const buyerAddress = String(event.buyerAddress || "").toLowerCase();
+
+    // Horizon recovery events carry the transaction memo. Resolve the intent
+    // before granting access so an arbitrary payment cannot be replayed as a
+    // completed purchase.
+    let checkoutIntent = null;
+    const checkoutMemo = event.checkoutMemo ? String(event.checkoutMemo).toLowerCase() : null;
+    if (checkoutMemo && /^[a-f0-9]{64}$/.test(checkoutMemo)) {
+      checkoutIntent = await db.collection("checkout_intents").findOne({ checkoutMemo });
+      if (!checkoutIntent) {
+        logger.warn({ checkoutMemo, txHash: event.transactionHash }, "Indexed payment memo has no checkout intent");
+        return { eventId: id, skipped: true };
+      }
+      const intentBuyer = String(checkoutIntent.buyerAddress || "").toLowerCase();
+      if (intentBuyer && intentBuyer !== buyerAddress) {
+        logger.warn({ txHash: event.transactionHash }, "Indexed payment buyer does not match checkout intent");
+        return { eventId: id, skipped: true };
+      }
+      if (
+        checkoutIntent.totalAmount != null &&
+        event.amount != null &&
+        Number(checkoutIntent.totalAmount) !== Number(event.amount)
+      ) {
+        logger.warn({ txHash: event.transactionHash }, "Indexed payment amount does not match checkout intent");
+        return { eventId: id, skipped: true };
+      }
+    }
+
+    const materialId = event.materialId || checkoutIntent?.materialId;
+    if (!materialId) {
+      logger.warn({ txHash: event.transactionHash }, "Indexed purchase has no materialId");
+      return { eventId: id, skipped: true };
+    }
+
     const existingPurchase = await db.collection(COLLECTIONS.purchases).findOne({
-      materialId: event.materialId,
+      materialId,
       buyerAddress,
     });
     // On replay, a completion event for a purchase that was later refunded
@@ -81,16 +114,18 @@ export async function applyIndexedEvent(db, event, { now = new Date(), enqueue =
     }
 
     await db.collection(COLLECTIONS.purchases).updateOne(
-      { materialId: event.materialId, buyerAddress },
+      { materialId, buyerAddress },
       {
         $set: {
-          materialId: event.materialId,
+          materialId,
           buyerAddress,
           sellerAddress: event.sellerAddress || null,
           chainTxHash: event.transactionHash || event.txHash || null,
           chainPurchaseId: event.purchaseId ?? null,
           amount: event.amount || null,
           asset: event.asset || null,
+          checkoutId: checkoutIntent ? String(checkoutIntent.checkoutId || checkoutIntent._id) : null,
+          checkoutMemo: checkoutMemo || null,
           status: "settled",
           updatedAt: now,
         },
@@ -99,11 +134,24 @@ export async function applyIndexedEvent(db, event, { now = new Date(), enqueue =
       { upsert: true }
     );
 
+    if (checkoutIntent) {
+      await db.collection("checkout_intents").updateOne(
+        { _id: checkoutIntent._id },
+        {
+          $set: {
+            status: "completed",
+            settledAt: now,
+            transactionHash: event.transactionHash || event.txHash || null,
+          },
+        }
+      );
+    }
+
     await db.collection(COLLECTIONS.entitlementCache).updateOne(
-      { materialId: event.materialId, buyerAddress },
+      { materialId, buyerAddress },
       {
         $set: {
-          materialId: event.materialId,
+          materialId,
           buyerAddress,
           active: true,
           source: "stellar",
@@ -116,7 +164,7 @@ export async function applyIndexedEvent(db, event, { now = new Date(), enqueue =
     );
 
     const purchase = await db.collection(COLLECTIONS.purchases).findOne({
-      materialId: event.materialId,
+      materialId,
       buyerAddress,
     });
     if (purchase) {
