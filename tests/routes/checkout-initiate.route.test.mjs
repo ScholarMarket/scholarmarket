@@ -279,3 +279,57 @@ describe("POST /api/checkout/initiate: tax location", () => {
       assert.equal(globalThis.__checkoutTest.taxCalls[0].buyerIp, null);
     });
 });
+
+describe("POST /api/checkout/initiate: stroop amounts", () => {
+  const discountCases = [
+    { price: 9, percent: 10, discount: "0.9000000", final: "8.1000000" },
+    { price: 20, percent: 0, discount: "0.0000000", final: "20.0000000" },
+    { price: 20, percent: 15, discount: "3.0000000", final: "17.0000000" },
+    { price: 10, percent: 33.33, discount: "3.3330000", final: "6.6670000" },
+    { price: 20, percent: 100, discount: "20.0000000", final: "0.0000000" },
+  ];
+
+  for (const { price, percent, discount, final } of discountCases) {
+    it(`stores exact 7-decimal amounts for ${percent}% off ${price}`, async () => {
+      globalThis.__checkoutTest.findMaterial = async () => ({ price });
+      globalThis.__checkoutTest.verifyDiscount = async () => ({
+        valid: true,
+        discountAmountPercent: percent,
+      });
+
+      const response = await initiateRoute.POST(
+        makeRequest("/api/checkout/initiate", {
+          body: { materialId: "m1", amount: price, asset: "USDC", discountCode: "CODE" },
+        })
+      );
+
+      assert.equal(response.status, 201);
+      const intent = globalThis.__checkoutTest.inserted[0].doc;
+      assert.equal(intent.originalAmount, `${price}.0000000`);
+      assert.equal(intent.discountAmount, discount);
+      assert.equal(intent.finalBaseAmount, final);
+      assert.equal(globalThis.__checkoutTest.taxCalls[0].amount, Number(final));
+    });
+  }
+
+  it("stores tax and total as 7-decimal strings", async () => {
+    globalThis.__checkoutTest.findMaterial = async () => ({ price: 9 });
+    globalThis.__checkoutTest.verifyDiscount = async () => ({ valid: true, discountAmountPercent: 10 });
+    globalThis.__checkoutTest.applyTax = async (input) => {
+      globalThis.__checkoutTest.taxCalls.push(input);
+      return { taxAmount: 0.6075, taxRateBps: 750, totalAmount: 8.7075, geolocation: { countryCode: "DE" } };
+    };
+
+    const response = await initiateRoute.POST(
+      makeRequest("/api/checkout/initiate", {
+        body: { materialId: "m1", amount: 9, asset: "USDC", discountCode: "CODE" },
+      })
+    );
+
+    assert.equal(response.status, 201);
+    const intent = globalThis.__checkoutTest.inserted[0].doc;
+    assert.equal(intent.taxAmount, "0.6075000");
+    assert.equal(intent.totalAmount, "8.7075000");
+    assert.equal(intent.discountBps, 1000);
+  });
+});

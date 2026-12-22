@@ -4,6 +4,7 @@ import { NextResponse } from 'next/server';
 import { getUserFromCookie } from "@/lib/api/auth";
 import { applyTaxToCheckout } from '@/lib/checkout/taxEstimator';
 import { getTrustedClientIp, normalizeClaimedCountry } from '@/lib/checkout/buyerLocation';
+import { applyDiscountBps, formatStroops, percentToBps, toStroops } from '@/lib/checkout/amounts';
 import { getDb } from '@/lib/mongodb';
 import { findMaterial, verifyDiscount } from '@/lib/checkout/discountVerifier';
 import { checkBuyerTrustline } from '@/lib/stellar/horizonClient';
@@ -48,14 +49,18 @@ const handleInitiateCheckout = withIdempotency(async function initiateCheckoutHa
 
     // Verify discount code if supplied
     let discountPercentage = 0;
-    let finalBaseAmount = basePrice;
     if (discountCode) {
       const discountResult = await verifyDiscount(discountCode, materialId);
       if (discountResult.valid) {
         discountPercentage = discountResult.discountAmountPercent || 0;
-        finalBaseAmount = basePrice * (1 - discountPercentage / 100);
       }
     }
+
+    // Exact stroop arithmetic: discount in basis points, rounded half-up once.
+    const baseStroops = toStroops(basePrice);
+    const discountBps = percentToBps(discountPercentage);
+    const { discountStroops, finalStroops } = applyDiscountBps(baseStroops, discountBps);
+    const finalBaseAmount = Number(formatStroops(finalStroops));
 
     const buyerAddress = user.walletAddress || user.address || user.id;
 
@@ -94,13 +99,16 @@ const handleInitiateCheckout = withIdempotency(async function initiateCheckoutHa
     const checkoutIntent = {
       materialId,
       buyerAddress,
-      originalAmount: basePrice,
+      // Amounts are 7-decimal strings computed from integer stroops.
+      originalAmount: formatStroops(baseStroops),
       discountCode: discountCode || null,
       discountPercentage,
-      discountAmount: basePrice - finalBaseAmount,
-      taxAmount: checkoutWithTax.taxAmount,
+      discountBps: Number(discountBps),
+      discountAmount: formatStroops(discountStroops),
+      finalBaseAmount: formatStroops(finalStroops),
+      taxAmount: formatStroops(toStroops(checkoutWithTax.taxAmount)),
       taxRateBps: checkoutWithTax.taxRateBps,
-      totalAmount: checkoutWithTax.totalAmount,
+      totalAmount: formatStroops(toStroops(checkoutWithTax.totalAmount)),
       asset,
       geolocation: checkoutWithTax.geolocation,
       claimedCountry,
