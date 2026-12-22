@@ -78,8 +78,8 @@ function ModerationNotice({ moderation }) {
       <div className="flex items-start gap-2">
         <FaShieldAlt className="mt-0.5 shrink-0" aria-hidden="true" />
         <div>
-          <p className="font-semibold">{moderation?.label || "Basic moderation placeholder"}</p>
-          <p className="mt-1">{moderation?.message || "Feedback is published immediately and queued for future moderation review."}</p>
+          <p className="font-semibold">{moderation?.label || "Published · may be reviewed by moderators"}</p>
+          <p className="mt-1">{moderation?.message || "Feedback is visible and may be reviewed by moderators."}</p>
         </div>
       </div>
     </div>
