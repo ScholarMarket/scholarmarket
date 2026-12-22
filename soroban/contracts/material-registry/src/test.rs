@@ -1382,3 +1382,6 @@ fn upgrade_requires_admin_signature() {
     let result = client.try_upgrade(&creator, &new_wasm_hash);
     assert!(result.is_err());
 }
+
+mod budget;
+mod budget_support;
