@@ -3,6 +3,7 @@ export const dynamic = "force-dynamic";
 import { NextResponse } from 'next/server';
 import { getUserFromCookie } from "@/lib/api/auth";
 import { applyTaxToCheckout } from '@/lib/checkout/taxEstimator';
+import { getTrustedClientIp, normalizeClaimedCountry } from '@/lib/checkout/buyerLocation';
 import { getDb } from '@/lib/mongodb';
 import { findMaterial, verifyDiscount } from '@/lib/checkout/discountVerifier';
 import { checkBuyerTrustline } from '@/lib/stellar/horizonClient';
@@ -20,7 +21,10 @@ const handleInitiateCheckout = withIdempotency(async function initiateCheckoutHa
     }
 
     const body = await req.json();
-    const { materialId, amount, asset, buyerIp, buyerCountry, discountCode } = body;
+    // `buyerIp` and `buyerCountry` in the body are client-controlled. The IP is
+    // ignored and the country is only recorded as a hint; tax is computed from
+    // the location derived from the trusted proxy hop.
+    const { materialId, amount, asset, buyerCountry, discountCode } = body;
 
     // Validate required fields
     if (!materialId) {
@@ -68,8 +72,9 @@ const handleInitiateCheckout = withIdempotency(async function initiateCheckoutHa
       }, { status: 400 });
     }
 
-    // Get buyer IP from request if not provided
-    const ipAddress = buyerIp || req.headers.get('x-forwarded-for')?.split(',')[0] || req.headers.get('x-real-ip') || null;
+    // Derive the buyer IP from the trusted proxy hop, never from the client.
+    const ipAddress = getTrustedClientIp(req.headers);
+    const claimedCountry = normalizeClaimedCountry(buyerCountry);
 
     // Apply tax estimation to the verified and discounted base amount
     const checkoutWithTax = await applyTaxToCheckout({
@@ -77,9 +82,12 @@ const handleInitiateCheckout = withIdempotency(async function initiateCheckoutHa
       amount: finalBaseAmount,
       asset,
       buyerIp: ipAddress,
-      buyerCountry,
       buyerAddress,
     });
+
+    const derivedCountry = checkoutWithTax.geolocation?.countryCode
+      ? String(checkoutWithTax.geolocation.countryCode).toUpperCase()
+      : null;
 
     // Store checkout intent in database for later processing
     const db = await getDb();
@@ -95,6 +103,9 @@ const handleInitiateCheckout = withIdempotency(async function initiateCheckoutHa
       totalAmount: checkoutWithTax.totalAmount,
       asset,
       geolocation: checkoutWithTax.geolocation,
+      claimedCountry,
+      derivedCountry,
+      countryMismatch: claimedCountry !== null && claimedCountry !== derivedCountry,
       status: 'initiated',
       createdAt: new Date(),
       expiresAt: new Date(Date.now() + CHECKOUT_INTENT_TTL_SECONDS * 1000),
