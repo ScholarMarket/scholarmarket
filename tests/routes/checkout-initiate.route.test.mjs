@@ -333,3 +333,34 @@ describe("POST /api/checkout/initiate: stroop amounts", () => {
     assert.equal(intent.discountBps, 1000);
   });
 });
+
+describe("POST /api/checkout/initiate: material lookup", () => {
+  it("returns 404 when the material is not in the database", async () => {
+    globalThis.__checkoutTest.findMaterial = async () => null;
+
+    const response = await initiateRoute.POST(
+      makeRequest("/api/checkout/initiate", {
+        body: { materialId: "unknown", amount: 0.01, asset: "USDC" },
+      })
+    );
+
+    assert.equal(response.status, 404);
+    assert.deepEqual(await jsonOf(response), { error: "Material not found" });
+    assert.equal(globalThis.__checkoutTest.taxCalls.length, 0);
+    assert.equal(globalThis.__checkoutTest.inserted.length, 0);
+  });
+
+  it("prices from the database material, not the client amount", async () => {
+    globalThis.__checkoutTest.findMaterial = async () => ({ price: 12 });
+
+    const response = await initiateRoute.POST(
+      makeRequest("/api/checkout/initiate", {
+        body: { materialId: "m1", amount: 0.01, asset: "USDC" },
+      })
+    );
+
+    assert.equal(response.status, 201);
+    assert.equal(globalThis.__checkoutTest.taxCalls[0].amount, 12);
+    assert.equal(globalThis.__checkoutTest.inserted[0].doc.originalAmount, "12.0000000");
+  });
+});

@@ -40,12 +40,13 @@ const handleInitiateCheckout = withIdempotency(async function initiateCheckoutHa
       return NextResponse.json({ error: 'Missing asset' }, { status: 400 });
     }
 
-    // Resolve material to verify standard pricing and prevent price tampering
+    // Resolve material to verify standard pricing and prevent price tampering.
+    // The price always comes from the database, never from the request.
     const material = await findMaterial(materialId);
-    let basePrice = amount;
-    if (material) {
-      basePrice = material.price;
+    if (!material) {
+      return NextResponse.json({ error: 'Material not found' }, { status: 404 });
     }
+    const basePrice = material.price;
 
     // Verify discount code if supplied
     let discountPercentage = 0;
