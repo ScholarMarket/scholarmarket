@@ -62,6 +62,7 @@ registerHooks({
 
 const route = await import("../../src/app/api/email/unsubscribe/route.js");
 const { createUnsubscribeToken } = await import("../../src/lib/email/templates/unsubscribe.js");
+const { UNSUBSCRIBE_CATEGORIES } = await import("../../src/lib/email/templates/unsubscribe.js");
 
 function createDb(state) {
   return {
@@ -108,6 +109,13 @@ beforeEach(() => {
 });
 
 describe("GET /api/email/unsubscribe", () => {
+  it("has a label for every unsubscribe category", () => {
+    for (const category of Object.values(UNSUBSCRIBE_CATEGORIES)) {
+      assert.equal(typeof route.UNSUBSCRIBE_CATEGORY_LABELS[category], "string");
+      assert.ok(route.UNSUBSCRIBE_CATEGORY_LABELS[category].length > 0);
+    }
+  });
+
   it("opts the recipient out of the token's category only", async () => {
     const response = await route.GET(makeRequest(validToken()));
 
