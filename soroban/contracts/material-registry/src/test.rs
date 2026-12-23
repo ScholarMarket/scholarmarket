@@ -1382,3 +1382,259 @@ fn upgrade_requires_admin_signature() {
     let result = client.try_upgrade(&creator, &new_wasm_hash);
     assert!(result.is_err());
 }
+
+#[test]
+fn status_entry_points_cover_the_state_matrix() {
+    enum StartState {
+        Active,
+        Paused,
+        Archived,
+        Delisted,
+    }
+
+    enum EntryPoint {
+        SetStatus,
+        SetPaused,
+        TogglePaused,
+        SetActive,
+        SetDeactivated,
+        Delist,
+    }
+
+    let starts = [
+        ("active", StartState::Active),
+        ("paused", StartState::Paused),
+        ("archived", StartState::Archived),
+        ("delisted", StartState::Delisted),
+    ];
+    let entry_points = [
+        ("set_material_status", EntryPoint::SetStatus),
+        ("set_material_paused", EntryPoint::SetPaused),
+        ("toggle_material_paused", EntryPoint::TogglePaused),
+        ("set_material_active", EntryPoint::SetActive),
+        ("set_material_deactivated", EntryPoint::SetDeactivated),
+        ("delist", EntryPoint::Delist),
+    ];
+
+    for (start_name, start) in starts {
+        for (entry_name, entry) in &entry_points {
+            let env = Env::default();
+            let (_contract_id, client) = install_contract(&env);
+            env.mock_all_auths();
+
+            let creator = Address::generate(&env);
+            let upgrade_admin = Address::generate(&env);
+            let stranger = Address::generate(&env);
+            let material_id = client.register_material(
+                &creator,
+                &metadata_uri(&env),
+                &bytes32(&env, 1),
+                &bytes32(&env, 2),
+                &default_quotes(&env),
+                &default_payout_shares(&env),
+            );
+            client.set_upgrade_admin(&creator, &upgrade_admin);
+
+            match start {
+                StartState::Active => {}
+                StartState::Paused => client.set_material_status(&creator, &material_id, &MaterialStatus::Paused),
+                StartState::Archived => client.set_material_status(&creator, &material_id, &MaterialStatus::Archived),
+                StartState::Delisted => {
+                    client.delist(&creator, &material_id, &7);
+                }
+            }
+
+            #[test]
+            fn status_no_op_calls_do_not_emit_events() {
+                let env = Env::default();
+                let (_contract_id, client) = install_contract(&env);
+                env.mock_all_auths();
+                let creator = Address::generate(&env);
+                let material_id = client.register_material(
+                    &creator,
+                    &metadata_uri(&env),
+                    &bytes32(&env, 8),
+                    &bytes32(&env, 9),
+                    &default_quotes(&env),
+                    &default_payout_shares(&env),
+                );
+
+                let baseline = env.events().all().events().len();
+                client.set_material_status(&creator, &material_id, &MaterialStatus::Active);
+                client.set_material_paused(&creator, &material_id, &false);
+                client.set_material_active(&creator, &material_id, &true);
+                client.set_material_deactivated(&creator, &material_id, &false);
+                assert_eq!(env.events().all().events().len(), baseline);
+            }
+
+            let before = client.get_material(&material_id);
+            match entry {
+                EntryPoint::SetStatus => {
+                    let target = if before.status == MaterialStatus::Active {
+                        MaterialStatus::Archived
+                    } else {
+                        MaterialStatus::Active
+                    };
+                    client.set_material_status(&upgrade_admin, &material_id, &target);
+                    assert_eq!(client.get_material(&material_id).status, target);
+                }
+                EntryPoint::SetPaused => {
+                    client.set_material_paused(&creator, &material_id, &!before.paused);
+                }
+                EntryPoint::TogglePaused => {
+                    client.toggle_material_paused(&upgrade_admin, &material_id);
+                }
+                EntryPoint::SetActive => {
+                    client.set_material_active(&creator, &material_id, &before.paused);
+                }
+                EntryPoint::SetDeactivated => {
+                    client.set_material_deactivated(&upgrade_admin, &material_id, &true);
+                }
+                EntryPoint::Delist => {
+                    client.delist(&creator, &material_id, &7);
+                }
+            }
+
+            let after = client.get_material(&material_id);
+            assert_eq!(after.paused, after.status != MaterialStatus::Active, "{start_name}/{entry_name}");
+            assert_eq!(client.is_material_paused(&material_id), after.paused, "{start_name}/{entry_name}");
+
+            let stranger_result = match entry {
+                EntryPoint::SetStatus => client.try_set_material_status(&stranger, &material_id, &MaterialStatus::Active),
+                EntryPoint::SetPaused => client.try_set_material_paused(&stranger, &material_id, &true),
+                EntryPoint::TogglePaused => client.try_toggle_material_paused(&stranger, &material_id),
+                EntryPoint::SetActive => client.try_set_material_active(&stranger, &material_id, &false),
+                EntryPoint::SetDeactivated => client.try_set_material_deactivated(&stranger, &material_id, &true),
+                EntryPoint::Delist => client.try_delist(&stranger, &material_id, &7),
+            };
+            assert!(stranger_result.is_err(), "{start_name}/{entry_name}");
+        }
+    }
+}
+
+#[test]
+fn every_path_into_and_out_of_archived_keeps_paused_in_step() {
+    #[derive(Clone, Copy)]
+    enum Into {
+        SetStatus,
+        Deactivate,
+        Delist,
+    }
+
+    #[derive(Clone, Copy)]
+    enum OutOf {
+        SetStatusActive,
+        SetStatusPaused,
+        Reactivate,
+        Unpause,
+        Toggle,
+        SetActive,
+    }
+
+    let into = [
+        ("set_material_status(Archived)", Into::SetStatus),
+        ("set_material_deactivated(true)", Into::Deactivate),
+        ("delist", Into::Delist),
+    ];
+    let out_of = [
+        ("set_material_status(Active)", OutOf::SetStatusActive, MaterialStatus::Active),
+        ("set_material_status(Paused)", OutOf::SetStatusPaused, MaterialStatus::Paused),
+        ("set_material_deactivated(false)", OutOf::Reactivate, MaterialStatus::Active),
+        ("set_material_paused(false)", OutOf::Unpause, MaterialStatus::Active),
+        ("toggle_material_paused", OutOf::Toggle, MaterialStatus::Active),
+        ("set_material_active(true)", OutOf::SetActive, MaterialStatus::Active),
+    ];
+
+    for (from_paused, start) in [(false, MaterialStatus::Active), (true, MaterialStatus::Paused)] {
+        for (into_name, into_path) in into {
+            for (out_name, out_path, expected) in out_of {
+                let label = std::format!("{start:?} -> {into_name} -> {out_name}");
+                let env = Env::default();
+                let (_contract_id, client) = install_contract(&env);
+                env.mock_all_auths();
+                let creator = Address::generate(&env);
+                let material_id = client.register_material(
+                    &creator,
+                    &metadata_uri(&env),
+                    &bytes32(&env, 1),
+                    &bytes32(&env, 2),
+                    &default_quotes(&env),
+                    &default_payout_shares(&env),
+                );
+                if from_paused {
+                    client.set_material_paused(&creator, &material_id, &true);
+                }
+
+                match into_path {
+                    Into::SetStatus => client.set_material_status(&creator, &material_id, &MaterialStatus::Archived),
+                    Into::Deactivate => client.set_material_deactivated(&creator, &material_id, &true),
+                    Into::Delist => client.delist(&creator, &material_id, &1),
+                }
+                let archived = client.get_material(&material_id);
+                assert_eq!(archived.status, MaterialStatus::Archived, "{label}");
+                assert!(archived.paused, "{label}");
+                assert!(client.is_material_paused(&material_id), "{label}");
+
+                match out_path {
+                    OutOf::SetStatusActive => client.set_material_status(&creator, &material_id, &MaterialStatus::Active),
+                    OutOf::SetStatusPaused => client.set_material_status(&creator, &material_id, &MaterialStatus::Paused),
+                    OutOf::Reactivate => client.set_material_deactivated(&creator, &material_id, &false),
+                    OutOf::Unpause => client.set_material_paused(&creator, &material_id, &false),
+                    OutOf::Toggle => client.toggle_material_paused(&creator, &material_id),
+                    OutOf::SetActive => client.set_material_active(&creator, &material_id, &true),
+                }
+                let after = client.get_material(&material_id);
+                assert_eq!(after.status, expected, "{label}");
+                assert_eq!(after.paused, expected != MaterialStatus::Active, "{label}");
+                assert_eq!(client.is_material_paused(&material_id), after.paused, "{label}");
+            }
+        }
+    }
+}
+
+#[test]
+fn reactivating_a_material_that_is_not_archived_keeps_its_status() {
+    let env = Env::default();
+    let (_contract_id, client) = install_contract(&env);
+    env.mock_all_auths();
+    let creator = Address::generate(&env);
+    let material_id = client.register_material(
+        &creator,
+        &metadata_uri(&env),
+        &bytes32(&env, 1),
+        &bytes32(&env, 2),
+        &default_quotes(&env),
+        &default_payout_shares(&env),
+    );
+    client.set_material_paused(&creator, &material_id, &true);
+
+    client.set_material_deactivated(&creator, &material_id, &false);
+
+    let record = client.get_material(&material_id);
+    assert_eq!(record.status, MaterialStatus::Paused);
+    assert!(record.paused);
+    assert_eq!(env.events().all().events().len(), 0);
+}
+
+#[test]
+fn delisting_an_archived_material_still_records_the_delist() {
+    let env = Env::default();
+    let (_contract_id, client) = install_contract(&env);
+    env.mock_all_auths();
+    let creator = Address::generate(&env);
+    let material_id = client.register_material(
+        &creator,
+        &metadata_uri(&env),
+        &bytes32(&env, 1),
+        &bytes32(&env, 2),
+        &default_quotes(&env),
+        &default_payout_shares(&env),
+    );
+    client.set_material_status(&creator, &material_id, &MaterialStatus::Archived);
+
+    client.delist(&creator, &material_id, &3);
+
+    // Only MaterialDelistedEvent: the status was already Archived.
+    assert_eq!(env.events().all().events().len(), 1);
+    assert!(client.is_material_paused(&material_id));
+}
