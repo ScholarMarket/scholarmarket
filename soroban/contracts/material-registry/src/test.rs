@@ -480,12 +480,13 @@ fn updates_sale_terms_and_status_and_supports_quote_lookup() {
 
     client.set_material_status(&creator, &material_id, &MaterialStatus::Paused);
     let status_events = env.events().all();
-    assert_eq!(status_events.events().len(), 2);
+    assert_eq!(status_events.events().len(), 1);
     assert_eq!(
         &status_events.events()[0],
-        &MaterialStatusUpdatedEvent {
+        &MaterialStatusChangedEvent {
             material_id: material_id.clone(),
             creator: creator.clone(),
+            paused: true,
             status: MaterialStatus::Paused,
         }
         .to_xdr(&env, &contract_id)
@@ -1076,7 +1077,7 @@ fn material_registered_event_emitted_with_correct_data() {
 }
 
 #[test]
-fn material_status_updated_event_emitted() {
+fn material_status_changed_event_emitted() {
     let env = Env::default();
     let (_contract_id, client) = install_contract(&env);
     env.mock_all_auths();
@@ -1444,29 +1445,6 @@ fn status_entry_points_cover_the_state_matrix() {
                 }
             }
 
-            #[test]
-            fn status_no_op_calls_do_not_emit_events() {
-                let env = Env::default();
-                let (_contract_id, client) = install_contract(&env);
-                env.mock_all_auths();
-                let creator = Address::generate(&env);
-                let material_id = client.register_material(
-                    &creator,
-                    &metadata_uri(&env),
-                    &bytes32(&env, 8),
-                    &bytes32(&env, 9),
-                    &default_quotes(&env),
-                    &default_payout_shares(&env),
-                );
-
-                let baseline = env.events().all().events().len();
-                client.set_material_status(&creator, &material_id, &MaterialStatus::Active);
-                client.set_material_paused(&creator, &material_id, &false);
-                client.set_material_active(&creator, &material_id, &true);
-                client.set_material_deactivated(&creator, &material_id, &false);
-                assert_eq!(env.events().all().events().len(), baseline);
-            }
-
             let before = client.get_material(&material_id);
             match entry {
                 EntryPoint::SetStatus => {
@@ -1512,5 +1490,209 @@ fn status_entry_points_cover_the_state_matrix() {
             };
             assert!(stranger_result.is_err(), "{start_name}/{entry_name}");
         }
+    }
+}
+
+// ============== Status Event Consistency (#404) ==============
+
+/// Registers an Active material on a fresh contract with auth mocked.
+fn registered_material(env: &Env) -> (Address, MaterialRegistryClient<'_>, Address, BytesN<32>) {
+    let (contract_id, client) = install_contract(env);
+    env.mock_all_auths();
+    let creator = Address::generate(env);
+    let material_id = client.register_material(
+        &creator,
+        &metadata_uri(env),
+        &bytes32(env, 8),
+        &bytes32(env, 9),
+        &default_quotes(env),
+        &default_payout_shares(env),
+    );
+    (contract_id, client, creator, material_id)
+}
+
+/// Asserts the last invocation published exactly one event: the status change.
+fn assert_only_status_changed(
+    env: &Env,
+    contract_id: &Address,
+    creator: &Address,
+    material_id: &BytesN<32>,
+    status: MaterialStatus,
+    paused: bool,
+) {
+    let events = env.events().all();
+    assert_eq!(events.events().len(), 1);
+    assert_eq!(
+        &events.events()[0],
+        &MaterialStatusChangedEvent {
+            material_id: material_id.clone(),
+            creator: creator.clone(),
+            paused,
+            status,
+        }
+        .to_xdr(env, contract_id)
+    );
+}
+
+#[test]
+fn every_status_entry_point_emits_one_status_changed_event() {
+    use MaterialStatus::{Active, Archived, Paused};
+
+    let env = Env::default();
+    let (contract_id, client, creator, id) = registered_material(&env);
+    let check = |status, paused| {
+        assert_only_status_changed(&env, &contract_id, &creator, &id, status, paused)
+    };
+
+    client.set_material_status(&creator, &id, &Paused);
+    check(Paused, true);
+    client.set_material_status(&creator, &id, &Active);
+    check(Active, false);
+    client.set_material_paused(&creator, &id, &true);
+    check(Paused, true);
+    client.toggle_material_paused(&creator, &id);
+    check(Active, false);
+    client.set_material_active(&creator, &id, &false);
+    check(Paused, true);
+    client.set_material_deactivated(&creator, &id, &true);
+    check(Archived, true);
+    client.set_material_deactivated(&creator, &id, &false);
+    check(Paused, true);
+}
+
+#[test]
+fn delist_emits_delisted_and_one_status_changed_event() {
+    let env = Env::default();
+    let (contract_id, client, creator, material_id) = registered_material(&env);
+
+    client.delist(&creator, &material_id, &7);
+
+    let events = env.events().all();
+    assert_eq!(events.events().len(), 2);
+    assert_eq!(
+        &events.events()[0],
+        &MaterialDelistedEvent {
+            material_id: material_id.clone(),
+            actor: creator.clone(),
+            reason_code: 7,
+        }
+        .to_xdr(&env, &contract_id)
+    );
+    assert_eq!(
+        &events.events()[1],
+        &MaterialStatusChangedEvent {
+            material_id: material_id.clone(),
+            creator: creator.clone(),
+            paused: true,
+            status: MaterialStatus::Archived,
+        }
+        .to_xdr(&env, &contract_id)
+    );
+}
+
+#[test]
+fn status_no_op_calls_do_not_emit_events() {
+    let env = Env::default();
+    let (_contract_id, client, creator, id) = registered_material(&env);
+    // `events().all()` only holds the events of the most recent invocation, so
+    // it is checked after every call.
+    let assert_silent = || assert_eq!(env.events().all().events().len(), 0);
+
+    client.set_material_status(&creator, &id, &MaterialStatus::Active);
+    assert_silent();
+    client.set_material_paused(&creator, &id, &false);
+    assert_silent();
+    client.set_material_active(&creator, &id, &true);
+    assert_silent();
+    client.set_material_deactivated(&creator, &id, &false);
+    assert_silent();
+
+    client.set_material_status(&creator, &id, &MaterialStatus::Paused);
+    client.set_material_paused(&creator, &id, &true);
+    assert_silent();
+
+    client.delist(&creator, &id, &7);
+    let delisted = client.get_material(&id);
+    env.ledger().with_mut(|ledger| ledger.sequence_number += 1);
+    client.delist(&creator, &id, &8);
+    assert_silent();
+    client.set_material_deactivated(&creator, &id, &true);
+    assert_silent();
+    client.set_material_status(&creator, &id, &MaterialStatus::Archived);
+    assert_silent();
+    // No-ops leave the stored record, including `updated_ledger`, untouched.
+    assert_eq!(client.get_material(&id), delisted);
+}
+
+// ============== Sale Terms by Status (#405) ==============
+
+/// Approves the replacement quote's asset and returns valid new sale terms.
+fn approved_replacement_terms(
+    env: &Env,
+    client: &MaterialRegistryClient<'_>,
+    admin: &Address,
+) -> (Vec<AssetQuote>, Vec<PayoutShare>) {
+    let quotes = replacement_quotes(env);
+    let asset = quotes.get_unchecked(0).asset;
+    client.set_asset_allowed(admin, &asset, &AssetKind::Token, &true);
+    (quotes, replacement_payout_shares(env))
+}
+
+#[test]
+fn update_sale_terms_allowed_while_active_or_paused() {
+    for status in [MaterialStatus::Active, MaterialStatus::Paused] {
+        let env = Env::default();
+        let (contract_id, client, creator, material_id) = registered_material(&env);
+        client.set_material_status(&creator, &material_id, &status);
+        let (quotes, payout_shares) = approved_replacement_terms(&env, &client, &creator);
+
+        client.update_sale_terms(&material_id, &quotes, &payout_shares);
+        let events = env.events().all();
+        assert_eq!(events.events().len(), 1);
+        assert_eq!(
+            &events.events()[0],
+            &MaterialSaleTermsUpdatedEvent {
+                material_id: material_id.clone(),
+                creator: creator.clone(),
+                status,
+                quotes: quotes.clone(),
+                payout_shares: payout_shares.clone(),
+            }
+            .to_xdr(&env, &contract_id)
+        );
+
+        let record = client.get_material(&material_id);
+        assert_eq!(record.status, status);
+        assert_eq!(record.quotes, quotes);
+        assert_eq!(record.payout_shares, payout_shares);
+    }
+}
+
+#[test]
+fn update_sale_terms_rejects_archived_and_delisted_materials() {
+    for delisted in [false, true] {
+        let env = Env::default();
+        let (_contract_id, client, creator, material_id) = registered_material(&env);
+        let (quotes, payout_shares) = approved_replacement_terms(&env, &client, &creator);
+        if delisted {
+            client.delist(&creator, &material_id, &7);
+        } else {
+            client.set_material_status(&creator, &material_id, &MaterialStatus::Archived);
+        }
+        let before = client.get_material(&material_id);
+
+        let result = client.try_update_sale_terms(&material_id, &quotes, &payout_shares);
+        assert_eq!(result, Err(Ok(RegistryError::MaterialArchived)));
+        assert_eq!(env.events().all().events().len(), 0);
+        assert_eq!(client.get_material(&material_id), before);
+
+        // Archived is reported even when the new terms are themselves invalid.
+        let result = client.try_update_sale_terms(&material_id, &vec![&env], &payout_shares);
+        assert_eq!(result, Err(Ok(RegistryError::MaterialArchived)));
+
+        // Reactivating the material makes its sale terms editable again.
+        client.set_material_status(&creator, &material_id, &MaterialStatus::Active);
+        client.update_sale_terms(&material_id, &quotes, &payout_shares);
+        assert_eq!(client.get_material(&material_id).quotes, quotes);
     }
 }

@@ -26,6 +26,9 @@ function decodeDataVec(rawEvent) {
 // Topic layout: [event-name-0, event-name-1, ...#[topic] fields in
 // declaration order]. See soroban/contracts/*/src/lib.rs for the source
 // #[contractevent] definitions these mirror.
+// MaterialStatus discriminants (material-registry).
+const MATERIAL_STATUSES = ["active", "paused", "archived"];
+
 const EVENT_PARSERS = {
   // PurchaseCompletedEvent (purchase-manager): topics = ["purchase",
   // "completed", purchase_id, material_id, buyer]; data = [seller, asset,
@@ -58,6 +61,23 @@ const EVENT_PARSERS = {
     materialId: bytesToHex(topics[2]),
     creatorAddress: topics[3] ?? null,
   }),
+  // MaterialStatusChangedEvent (material-registry): topics = ["material",
+  // "status_changed", material_id, creator]; data = [paused, status]
+  //
+  // This is the only status event. Contracts deployed before #404 also
+  // published "material.status_updated", always together with this one, so it
+  // is deliberately not parsed: replaying old ledgers loses nothing.
+  "material.status_changed": (topics, data) => {
+    const status = MATERIAL_STATUSES[Number(data[1])];
+    if (!status) throw new Error(`Unknown material status: ${data[1]}`);
+    return {
+      type: "material.status_changed",
+      materialId: bytesToHex(topics[2]),
+      creatorAddress: topics[3] ?? null,
+      paused: Boolean(data[0]),
+      status,
+    };
+  },
 };
 
 /**

@@ -157,6 +157,8 @@ pub enum RegistryError {
     NotAuthorized = 14,
     /// A quote asset is not in the registry's approved-asset allowlist.
     UnapprovedAsset = 15,
+    /// The material is Archived, so its sale terms can no longer change.
+    MaterialArchived = 16,
 }
 
 #[contractevent(topics = ["material", "registered"], data_format = "vec")]
@@ -186,16 +188,9 @@ pub struct MaterialSaleTermsUpdatedEvent {
     pub payout_shares: Vec<PayoutShare>,
 }
 
-#[contractevent(topics = ["material", "status_updated"], data_format = "vec")]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct MaterialStatusUpdatedEvent {
-    #[topic]
-    pub material_id: BytesN<32>,
-    #[topic]
-    pub creator: Address,
-    pub status: MaterialStatus,
-}
-
+/// The single status event: published exactly once per real status transition,
+/// whichever entry point caused it, and never for a no-op call. It replaces the
+/// removed `material.status_updated` event, which duplicated it.
 #[contractevent(topics = ["material", "status_changed"], data_format = "vec")]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MaterialStatusChangedEvent {
@@ -207,6 +202,8 @@ pub struct MaterialStatusChangedEvent {
     pub status: MaterialStatus,
 }
 
+/// Published by `delist` alongside `MaterialStatusChangedEvent` to carry the
+/// actor and reason code. Not published when the material is already Archived.
 #[contractevent(topics = ["material", "delisted"], data_format = "vec")]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MaterialDelistedEvent {
@@ -302,18 +299,28 @@ impl MaterialRegistry {
         Ok(material_id)
     }
 
+    /// Replace a material's quotes and payout shares.
+    ///
+    /// Active and Paused materials can be updated. Archived materials (which
+    /// includes delisted ones) are rejected with `MaterialArchived`, so
+    /// indexers never see a sale-terms change for a material that can't be
+    /// bought.
     pub fn update_sale_terms(
         env: Env,
         material_id: BytesN<32>,
         quotes: Vec<AssetQuote>,
         payout_shares: Vec<PayoutShare>,
     ) -> Result<(), RegistryError> {
+        let mut record = get_material_record(&env, &material_id)?;
+        record.creator.require_auth();
+        if record.status == MaterialStatus::Archived {
+            return Err(RegistryError::MaterialArchived);
+        }
+
         validate_quotes(&quotes)?;
         validate_payout_shares(&payout_shares)?;
         validate_quote_assets(&env, &quotes)?;
 
-        let mut record = get_material_record(&env, &material_id)?;
-        record.creator.require_auth();
         record.quotes = quotes.clone();
         record.payout_shares = payout_shares.clone();
         record.updated_ledger = env.ledger().sequence();
@@ -349,13 +356,6 @@ impl MaterialRegistry {
         record.paused = status == MaterialStatus::Paused;
         record.updated_ledger = env.ledger().sequence();
         put_material_sale(&env, &material_id, &sale_state_from_record(&record));
-
-        MaterialStatusUpdatedEvent {
-            material_id: material_id.clone(),
-            creator: record.creator.clone(),
-            status,
-        }
-        .publish(&env);
 
         MaterialStatusChangedEvent {
             material_id,
@@ -436,6 +436,10 @@ impl MaterialRegistry {
         Ok(())
     }
 
+    /// Archive a material and record why.
+    ///
+    /// A no-op when the material is already Archived: nothing is written and no
+    /// event is published, matching the other status entry points.
     pub fn delist(
         env: Env,
         actor: Address,
@@ -444,6 +448,10 @@ impl MaterialRegistry {
     ) -> Result<(), RegistryError> {
         let record = get_material_record(&env, &material_id)?;
         require_creator_or_upgrade_admin(&env, &record.creator, &actor)?;
+
+        if record.status == MaterialStatus::Archived {
+            return Ok(());
+        }
 
         let mut updated_record = record.clone();
         updated_record.status = MaterialStatus::Archived;

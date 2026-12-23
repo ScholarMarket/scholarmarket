@@ -59,6 +59,18 @@ export function formatStroops(stroops) {
 }
 
 /**
+ * Trim a decimal amount for display without rounding it: trailing zeros go,
+ * but at least two decimals stay, e.g. "8.1000000" → "8.10".
+ *
+ * @param {number | string} value
+ * @returns {string}
+ */
+export function displayAmount(value) {
+  const [whole, fraction] = formatStroops(toStroops(value)).split('.');
+  return `${whole}.${fraction.replace(/0+$/, '').padEnd(2, '0')}`;
+}
+
+/**
  * Convert a discount percentage (e.g. 33.33) to whole basis points (3333),
  * clamped to [0, 10000].
  *

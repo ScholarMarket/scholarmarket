@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useCart } from "@/providers/CartProvider";
+import { toBundleCartItem } from "@/lib/cart/resolveCartItems";
 
 export default function BundlePageClient({ id }) {
   const [bundle, setBundle] = useState(null);
@@ -19,7 +20,7 @@ export default function BundlePageClient({ id }) {
   if (error) return <p className="p-8 text-rose-600">{error}</p>;
   if (!bundle) return <p className="p-8">Loading bundle…</p>;
 
-  const bundleItem = { ...bundle, _id: `bundle:${bundle.id}`, title: bundle.name || bundle.title, price: bundle.price, isBundle: true };
+  const bundleItem = toBundleCartItem(bundle);
   return (
     <main className="mx-auto max-w-4xl space-y-6 p-8">
       <div>
@@ -32,7 +33,7 @@ export default function BundlePageClient({ id }) {
           <li key={material._id} className="rounded-xl border p-4"><Link className="font-medium text-blue-700" href={`/marketplace/${material._id}`}>{material.title}</Link><span className="float-right">{material.price} XLM</span></li>
         ))}
       </ul>
-      <button type="button" onClick={() => addToCart(bundleItem)} className="rounded-xl bg-slate-950 px-4 py-3 font-semibold text-white">Add bundle to cart · {bundle.price} XLM</button>
+      <button type="button" onClick={() => addToCart(bundleItem)} className="rounded-xl bg-slate-950 px-4 py-3 font-semibold text-white">Add bundle to cart · {bundleItem.price} {bundleItem.currency}</button>
     </main>
   );
 }

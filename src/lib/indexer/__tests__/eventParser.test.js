@@ -183,4 +183,35 @@ describe("parseContractEvent", () => {
     expect(parseContractEvent(null)).toBeNull();
     expect(parseContractEvent(undefined)).toBeNull();
   });
+
+  describe("material status events", () => {
+    const creator = Keypair.random().publicKey();
+    const statusEvent = (name, values) => ({
+      id: "status-1",
+      ledger: 10,
+      topic: [symbolTopic("material"), symbolTopic(name), bytesTopic(Buffer.alloc(32, 3)), addressTopic(creator)],
+      value: vecValue(values),
+    });
+    const u32 = (value) => nativeToScVal(value, { type: "u32" });
+
+    it.each([
+      [0, false, "active"],
+      [1, true, "paused"],
+      [2, true, "archived"],
+    ])("decodes status_changed %i as %s/%s", (code, paused, status) => {
+      expect(parseContractEvent(statusEvent("status_changed", [xdr.ScVal.scvBool(paused), u32(code)]))).toMatchObject({
+        type: "material.status_changed",
+        materialId: "03".repeat(32),
+        creatorAddress: creator,
+        paused,
+        status,
+        ledger: 10,
+      });
+    });
+
+    it("skips an unknown status and the removed status_updated event", () => {
+      expect(parseContractEvent(statusEvent("status_changed", [xdr.ScVal.scvBool(false), u32(9)]))).toBeNull();
+      expect(parseContractEvent(statusEvent("status_updated", [u32(1)]))).toBeNull();
+    });
+  });
 });
