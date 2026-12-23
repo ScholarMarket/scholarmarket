@@ -10,8 +10,6 @@ on:
       - "scripts/check-openapi-coverage.mjs"
       - "package.json"
       - "package-lock.json"
-      - "pnpm-lock.yaml"
-      - "bun.lock"
       - "next.config.mjs"
       - "eslint.config.mjs"
       - "jsconfig.json"
@@ -28,8 +26,6 @@ on:
       - "scripts/check-openapi-coverage.mjs"
       - "package.json"
       - "package-lock.json"
-      - "pnpm-lock.yaml"
-      - "bun.lock"
       - "next.config.mjs"
       - "eslint.config.mjs"
       - "jsconfig.json"
@@ -69,7 +65,7 @@ jobs:
       REDIS_URL: redis://localhost:6379
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Node.js
         uses: actions/setup-node@v4

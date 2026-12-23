@@ -16,6 +16,39 @@ export const COLLECTIONS = {
   idempotencyKeys: "idempotency_keys",
 };
 
+/**
+ * Indexes behind the marketplace catalog search. MongoDB allows one text index
+ * per collection, so this one replaces the older title/description index.
+ *
+ * They are not part of REQUIRED_INDEXES: the first index migration creates that
+ * list, and would fail on a database that still has the older text index.
+ */
+export const MATERIAL_SEARCH_INDEXES = [
+  {
+    keys: { subject: 1, price: 1, createdAt: -1 },
+    options: { name: "materials_subject_price_created_idx" },
+  },
+  { keys: { creatorId: 1, status: 1 }, options: { name: "materials_creator_status_idx" } },
+  {
+    keys: {
+      title: "text",
+      tags: "text",
+      subject: "text",
+      author: "text",
+      shortSummary: "text",
+      description: "text",
+    },
+    options: {
+      name: "materials_search_text_idx",
+      weights: { title: 10, tags: 5, subject: 4, author: 3, shortSummary: 2, description: 1 },
+      default_language: "english",
+      // A material's own `language` field must not select the stemmer: values
+      // MongoDB does not know would make the insert fail.
+      language_override: "textSearchLanguage",
+    },
+  },
+];
+
 export const REQUIRED_INDEXES = {
   follows: [
     { keys: { follower: 1, creator: 1 }, options: { unique: true, name: "follows_pair_idx" } },
@@ -43,10 +76,6 @@ export const REQUIRED_INDEXES = {
       options: { name: "materials_category_price_idx", background: true },
     },
     {
-      keys: { title: "text", description: "text" },
-      options: { name: "materials_text_idx", background: true },
-    },
-    {
       keys: { category: 1, price: 1, title: 1, description: 1 },
       options: { name: "materials_search_compound_idx", background: true },
     },
@@ -62,7 +91,6 @@ export const REQUIRED_INDEXES = {
     { keys: { active: 1, updatedAt: -1 } },
   ],
   sync_state: [{ keys: { source: 1 }, options: { unique: true } }],
-  sync_events: [{ keys: { _id: 1 }, options: { unique: true } }],
   collections: [
     { keys: { creatorId: 1, createdAt: -1 } },
   ],
@@ -71,7 +99,6 @@ export const REQUIRED_INDEXES = {
     { keys: { completedAt: -1 } },
   ],
   dead_letter_events: [
-    { keys: { _id: 1 }, options: { unique: true } },
     { keys: { status: 1 } },
     { keys: { retryCount: 1 } },
   ],
@@ -109,6 +136,7 @@ export const REQUIRED_INDEXES = {
       keys: { createdAt: -1 },
       options: { name: "audit_createdAt_idx", background: true },
     },
+  ],
   idempotency_keys: [
     { keys: { key: 1 }, options: { unique: true, name: "idempotency_key_unique_idx" } },
     { keys: { createdAt: 1 }, options: { expireAfterSeconds: 86400, name: "idempotency_createdAt_ttl_idx" } },
