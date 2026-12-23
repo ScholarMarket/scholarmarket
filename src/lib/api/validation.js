@@ -10,8 +10,29 @@ export class ValidationError extends Error {
   constructor(message, details = {}) {
     super(message);
     this.name = "ValidationError";
+    this.status = 400;
     this.details = details;
   }
+}
+
+export class HttpError extends Error {
+  constructor(message, status = 400, details = {}) {
+    super(message);
+    this.name = "HttpError";
+    this.status = status;
+    this.details = details;
+  }
+}
+
+/**
+ * Returns `error.message` only for explicitly typed client-facing errors
+ * (`ValidationError` or `HttpError`); otherwise returns `fallbackMessage`.
+ */
+export function getSafeClientErrorMessage(error, fallbackMessage = "Internal Server Error") {
+  if (error instanceof ValidationError || error instanceof HttpError) {
+    return error.message;
+  }
+  return fallbackMessage;
 }
 
 const CONTROL_CHARS = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g;
@@ -403,6 +424,25 @@ export function parsePagination(searchParams, { defaultPageSize = 12, maxPageSiz
     Math.min(maxPageSize, Number(searchParams.get("pageSize") || String(defaultPageSize)))
   );
   return { page, pageSize };
+}
+
+/**
+ * Reads an integer query parameter.
+ *
+ * Anything that is not a plain integer, or is below `min`, is rejected with a
+ * ValidationError (400). Values above `max` are clamped to it.
+ */
+export function parseIntegerParam(searchParams, name, { defaultValue, min = 0, max } = {}) {
+  const raw = searchParams.get(name);
+  if (raw === null || raw === "") return defaultValue;
+
+  const value = /^-?\d+$/.test(raw) ? Number(raw) : NaN;
+  if (!Number.isSafeInteger(value) || value < min) {
+    throw new ValidationError(`${name} must be an integer greater than or equal to ${min}`, {
+      field: name,
+    });
+  }
+  return max === undefined ? value : Math.min(value, max);
 }
 
 export function escapeRegExp(value) {

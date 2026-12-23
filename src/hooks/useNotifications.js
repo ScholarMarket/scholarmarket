@@ -3,6 +3,7 @@
 import { useState, useCallback, useEffect, useRef } from "react";
 
 const STORAGE_KEY = "scholarmarket_notifications";
+const WELCOME_DISMISSED_KEY = "scholarmarket_welcome_dismissed";
 
 const WELCOME = {
   id: "welcome-1",
@@ -32,14 +33,12 @@ function saveToStorage(notifications) {
   }
 }
 
-function getInitialNotifications() {
-  const stored = loadFromStorage();
-  if (stored && Array.isArray(stored) && stored.length > 0) {
-    return stored;
+function isWelcomeDismissed() {
+  try {
+    return typeof window !== "undefined" && window.localStorage.getItem(WELCOME_DISMISSED_KEY) === "true";
+  } catch {
+    return false;
   }
-  const initial = [WELCOME];
-  saveToStorage(initial);
-  return initial;
 }
 
 /**
@@ -58,20 +57,92 @@ function getInitialNotifications() {
  * }} The notification state and action methods.
  */
 export function useNotifications() {
-  const [notifications, setNotifications] = useState(getInitialNotifications);
+  // Keep the first render deterministic for SSR and hydration. Browser storage
+  // is read only after mount.
+  const [notifications, setNotifications] = useState([]);
   const isInitialized = useRef(false);
 
-  // Mark as initialized after mount so the sync effect skips the initial render
   useEffect(() => {
+    const stored = loadFromStorage();
+    if (Array.isArray(stored)) {
+      setNotifications(stored);
+    } else if (!isWelcomeDismissed()) {
+      setNotifications([WELCOME]);
+    }
     isInitialized.current = true;
   }, []);
 
   // Sync back to storage only after initial mount initialization has occurred
   useEffect(() => {
-    if (isInitialized.current && notifications.length > 0) {
+    if (isInitialized.current) {
       saveToStorage(notifications);
     }
   }, [notifications]);
+
+  // Subscribe to Server-Sent Events (/api/stream) with polling fallback
+  useEffect(() => {
+    if (typeof window === "undefined") return undefined;
+
+    const handleIncoming = (type, payload = {}) => {
+      const titleMap = {
+        purchase_confirmed: "Purchase Confirmed",
+        refund_processed: "Refund Processed",
+        review_received: "New Review Received",
+        revision_published: "Material Revision Published",
+      };
+      const newNotif = {
+        id: payload.id || `notif-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        type: type || "info",
+        title: payload.title || titleMap[type] || "Notification",
+        message: payload.message || "Your account has a new update.",
+        read: false,
+        createdAt: payload.createdAt || new Date().toISOString(),
+      };
+      setNotifications((prev) => {
+        if (prev.some((n) => n.id === newNotif.id)) return prev;
+        return [newNotif, ...prev];
+      });
+    };
+
+    if (typeof window.EventSource === "function") {
+      const es = new window.EventSource("/api/stream");
+      for (const evtType of [
+        "purchase_confirmed",
+        "refund_processed",
+        "review_received",
+        "revision_published",
+      ]) {
+        es.addEventListener(evtType, (event) => {
+          try {
+            const parsed = JSON.parse(event.data || "{}");
+            handleIncoming(evtType, parsed.payload || parsed);
+          } catch {
+            // Ignore malformed SSE payloads.
+          }
+        });
+      }
+      return () => {
+        es.close();
+      };
+    }
+
+    if (typeof fetch !== "function") return undefined;
+    const pollTimer = setInterval(async () => {
+      try {
+        const res = await fetch("/api/profile/notifications", { credentials: "same-origin" });
+        if (!res.ok) return;
+        const json = await res.json();
+        const items = Array.isArray(json?.notifications) ? json.notifications : [];
+        for (const item of items) {
+          handleIncoming(item.type, item);
+        }
+      } catch {
+        // Ignore transient polling failures.
+      }
+    }, 30_000);
+
+    return () => clearInterval(pollTimer);
+  }, []);
 
   const addNotification = useCallback(({ type = "info", title, message }) => {
     const newNotif = {
@@ -97,6 +168,11 @@ export function useNotifications() {
 
   const clearAll = useCallback(() => {
     saveToStorage([]);
+    try {
+      window.localStorage.setItem(WELCOME_DISMISSED_KEY, "true");
+    } catch {
+      // Silently fail if storage is unavailable
+    }
     setNotifications([]);
   }, []);
 

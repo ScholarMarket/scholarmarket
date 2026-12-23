@@ -25,12 +25,14 @@ import { motion } from "framer-motion";
 
 import HighlightedText from "@/components/HighlightedText";
 import useSearchShortcut from "@/hooks/useSearchShortcut";
+import BottomSheet from "@/components/ui/BottomSheet";
 import Navbar from "@/components/Navbar";
 import ScrollToTop from "@/components/ScrollToTop";
 import Pagination from "@/components/ui/Pagination";
 import PrimaryButton from "@/components/ui/PrimaryButton";
 import SaveMaterialButton from "@/components/materials/SaveMaterialButton";
 import MaterialCardSkeleton from "@/components/materials/MaterialCardSkeleton";
+import MaterialListRow from "@/components/materials/MaterialListRow";
 import RecentlyViewedMaterials from "@/components/materials/RecentlyViewedMaterials";
 import ResourceStatusBadge from "@/components/materials/ResourceStatusBadge";
 import { useMarketplaceMaterials } from "@/hooks/api/useMaterials";
@@ -128,6 +130,7 @@ export default function MarketPage() {
   useSearchShortcut(searchRef);
 
   const [searchQuery, setSearchQuery] = useState("");
+  const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const [suggestions, setSuggestions] = useState([]);
   const [showSuggestions, setShowSuggestions] = useState(false);
   const [activeSubject, setActiveSubject] = useState("All");
@@ -141,12 +144,12 @@ export default function MarketPage() {
   const [usageRights, setUsageRights] = useState("");
   const [currentPage, setCurrentPage] = useState(1);
   const [itemsPerPage, setItemsPerPage] = useState(12);
+  const [viewMode, setViewMode] = useState("grid");
   const [hydrated, setHydrated] = useState(false);
   const [subjects, setSubjects] = useState(["All"]);
   const [categories, setCategories] = useState([]);
   const [subjectsLoading, setSubjectsLoading] = useState(true);
 
-  const itemsPerPage = 12;
   const { prefetchOnHover, prefetchOnVisible } = usePrefetchMaterial();
 
   useEffect(() => {
@@ -162,6 +165,19 @@ export default function MarketPage() {
     setUsageRights(searchParams.get("usageRights") || "");
     setCurrentPage(Math.max(1, Number(searchParams.get("page") || 1)));
     setItemsPerPage([12, 24, 48].includes(Number(searchParams.get("pageSize"))) ? Number(searchParams.get("pageSize")) : 12);
+    const paramView = searchParams.get("view");
+    if (paramView === "grid" || paramView === "list") {
+      setViewMode(paramView);
+    } else {
+      try {
+        const storedView = window.localStorage.getItem("scholarmarket_marketplace_view");
+        if (storedView === "grid" || storedView === "list") {
+          setViewMode(storedView);
+        }
+      } catch {
+        // Ignore unavailable localStorage.
+      }
+    }
     setHydrated(true);
   }, [searchParams]);
 
@@ -238,9 +254,10 @@ export default function MarketPage() {
       usageRights,
       page: currentPage > 1 ? currentPage : "",
       pageSize: itemsPerPage !== 12 ? itemsPerPage : "",
+      view: viewMode !== "grid" ? viewMode : "",
     }), 300);
     return () => window.clearTimeout(timeoutId);
-  }, [hydrated, searchQuery, activeSubject, activeCategory, activeLevel, formatFilter, sortBy, minPrice, maxPrice, creator, usageRights, currentPage, itemsPerPage, replaceState]);
+  }, [hydrated, searchQuery, activeSubject, activeCategory, activeLevel, formatFilter, sortBy, minPrice, maxPrice, creator, usageRights, currentPage, itemsPerPage, viewMode, replaceState]);
 
   const { data, isLoading, isError, error } = useMarketplaceMaterials({
     search: searchQuery,
@@ -407,7 +424,7 @@ export default function MarketPage() {
           )}
         </aside>
 
-        <main id="main" tabIndex={-1} className="flex-1 px-4 md:px-8 py-8 md:py-10 overflow-x-hidden focus:outline-none">
+        <main id="main" tabIndex={-1} className="min-w-0 flex-1 px-4 md:px-8 py-8 md:py-10 overflow-x-hidden focus:outline-none">
           <motion.div
             initial={{ opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0 }}
@@ -473,7 +490,8 @@ export default function MarketPage() {
               )}
             </div>
 
-            <div className="flex items-center gap-3 overflow-x-auto">
+            <button type="button" onClick={() => setMobileFiltersOpen(true)} aria-haspopup="dialog" className="sm:hidden rounded-lg border px-4 py-2">Filters & sort</button>
+            <div className="hidden sm:flex items-center gap-3 overflow-x-auto">
               <div className="flex items-center bg-gray-50 border border-gray-200 rounded-lg px-3 py-2">
                 <FaFilter className="text-gray-400 mr-2 text-xs" />
                 <select
@@ -620,11 +638,62 @@ export default function MarketPage() {
             </div>
           ) : (
             <>
-              <div className="flex justify-between items-end mb-4 px-1">
+              <div className="flex flex-wrap justify-between items-center gap-3 mb-4 px-1">
                 <h2 className="text-lg font-bold text-gray-800">{activeSubject === "All" ? "All Materials" : `${activeSubject} Materials`}</h2>
-                <span className="text-sm text-gray-500">{data?.total || 0} results</span>
+                <div className="flex items-center gap-3">
+                  <span className="text-sm text-gray-500">{data?.total || 0} results</span>
+                  <div className="inline-flex rounded-lg border border-gray-200 bg-white p-0.5" role="group" aria-label="Marketplace view">
+                    <button
+                      type="button"
+                      aria-pressed={viewMode === "grid"}
+                      onClick={() => {
+                        setViewMode("grid");
+                        try {
+                          window.localStorage.setItem("scholarmarket_marketplace_view", "grid");
+                        } catch {
+                          // Ignore unavailable storage.
+                        }
+                      }}
+                      className={`px-2.5 py-1 text-xs font-semibold rounded-md transition ${viewMode === "grid" ? "bg-blue-600 text-white" : "text-gray-600 hover:bg-gray-50"}`}
+                    >
+                      Grid
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={viewMode === "list"}
+                      onClick={() => {
+                        setViewMode("list");
+                        try {
+                          window.localStorage.setItem("scholarmarket_marketplace_view", "list");
+                        } catch {
+                          // Ignore unavailable storage.
+                        }
+                      }}
+                      className={`px-2.5 py-1 text-xs font-semibold rounded-md transition ${viewMode === "list" ? "bg-blue-600 text-white" : "text-gray-600 hover:bg-gray-50"}`}
+                    >
+                      List
+                    </button>
+                  </div>
+                </div>
               </div>
 
+              {viewMode === "list" ? (
+                <div role="list" aria-live="polite" className="flex flex-col gap-3 min-w-0">
+                  {materials.map((material) => {
+                    const materialId = material._id || material.id;
+                    const isAlreadyInCart = cartItems.some((item) => (item._id || item.id) === materialId);
+                    return (
+                      <MaterialListRow
+                        key={materialId}
+                        material={material}
+                        searchQuery={searchQuery}
+                        isAlreadyInCart={isAlreadyInCart}
+                        onAddToCart={addToCart}
+                      />
+                    );
+                  })}
+                </div>
+              ) : (
               <motion.div
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
@@ -755,6 +824,7 @@ export default function MarketPage() {
                   );
                 })}
               </motion.div>
+              )}
 
               {totalPages > 1 && (
                 <Pagination
@@ -773,6 +843,17 @@ export default function MarketPage() {
         </main>
       </section>
 
+      <BottomSheet isOpen={mobileFiltersOpen} onClose={() => setMobileFiltersOpen(false)} title="Filter materials">
+        <div className="space-y-4">
+          {[
+            ["Subject", activeSubject, setActiveSubject, subjects.map((value) => [value, value])],
+            ["Level", activeLevel, setActiveLevel, LEVEL_OPTIONS.map((value) => [value.id, value.label])],
+            ["Format", formatFilter, setFormatFilter, [["", "Any format"], ["pdf", "PDF"], ["word", "Word"], ["presentation", "Presentation"], ["text", "Text"]]],
+            ["Sort", sortBy, setSortBy, ["Popular", "Price: Low to High", "Price: High to Low", "Newest", "Top Rated"].map((value) => [value, value])],
+          ].map(([label, value, setValue, options]) => <label key={label} className="block">{label}<select value={value} onChange={(event) => { setValue(event.target.value); setCurrentPage(1); }} className="mt-1 w-full rounded-lg border p-3">{options.map(([id, text]) => <option key={id} value={id}>{text}</option>)}</select></label>)}
+          <button type="button" onClick={() => setMobileFiltersOpen(false)} className="w-full rounded-lg bg-blue-600 px-4 py-3 text-white">Show results</button>
+        </div>
+      </BottomSheet>
       <ScrollToTop />
     </>
   );
