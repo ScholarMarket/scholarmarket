@@ -113,11 +113,12 @@ Registers a new educational material.
 Updates pricing and payout information for an existing material.
 - **Requires**: Creator authorization
 - **Emits**: MaterialSaleTermsUpdatedEvent
+- **Fails**: `MaterialArchived` when the material is Archived or delisted
 
 #### set_material_status(material_id, status)
 Changes the status of a material.
 - **Requires**: Creator authorization
-- **Emits**: MaterialStatusUpdatedEvent
+- **Emits**: MaterialStatusChangedEvent, or nothing when the status is already set
 
 #### get_material(material_id)
 Retrieves complete information about a material.
@@ -156,7 +157,7 @@ The contract enforces the following validation rules:
 
 ## Events
 
-The contract emits three types of events:
+The main events the contract emits:
 
 ### MaterialRegisteredEvent
 Published when a new material is registered.
@@ -178,14 +179,26 @@ Published when sale terms are updated.
 [status, quotes, payout_shares]
 ```
 
-### MaterialStatusUpdatedEvent
-Published when material status changes.
+### MaterialStatusChangedEvent
+Published exactly once per real status change, whichever function caused it. Calls that change nothing publish nothing.
 
-**Topics**: `["material", "status_updated", material_id, creator]`
+**Topics**: `["material", "status_changed", material_id, creator]`
 
 **Data**:
 ```rust
-[status]
+[paused, status]
+```
+
+`status_updated` was removed in #404. Older deployments published it together with `status_changed` for `set_material_status` calls only, so indexers should follow `status_changed` alone, including when replaying old ledgers.
+
+### MaterialDelistedEvent
+Published by `delist`, before the status event, unless the material is already Archived.
+
+**Topics**: `["material", "delisted", material_id, actor]`
+
+**Data**:
+```rust
+[reason_code]
 ```
 
 ## Error Handling
@@ -207,6 +220,9 @@ The contract defines comprehensive error codes:
 | 11 | InvalidPayoutShareSum | Payout shares must total 10,000 basis points |
 | 12 | MaterialAlreadyExists | Material ID already registered |
 | 13 | MaterialNotFound | Material ID does not exist |
+| 14 | NotAuthorized | Caller lacks the required role |
+| 15 | UnapprovedAsset | Quote asset is not on the allowlist |
+| 16 | MaterialArchived | Sale terms of an Archived material cannot change |
 
 ## Testing
 

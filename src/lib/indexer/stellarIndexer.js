@@ -64,6 +64,26 @@ export async function applyIndexedEvent(db, event, { now = new Date(), enqueue =
     );
   }
 
+  if (event.type === "material.status_changed") {
+    // Mirrors chain state only. `visibility` belongs to off-chain moderation
+    // and is left alone. A replayed older event never overwrites a newer one.
+    const ledger = event.ledger ?? 0;
+    await db.collection(COLLECTIONS.materials).updateOne(
+      {
+        materialId: event.materialId,
+        $or: [{ chainStatusLedger: { $exists: false } }, { chainStatusLedger: { $lte: ledger } }],
+      },
+      {
+        $set: {
+          chainStatus: event.status,
+          chainPaused: event.paused,
+          chainStatusLedger: ledger,
+          updatedAt: now,
+        },
+      }
+    );
+  }
+
   if (event.type === "purchase.completed") {
     const buyerAddress = String(event.buyerAddress || "").toLowerCase();
     const existingPurchase = await db.collection(COLLECTIONS.purchases).findOne({

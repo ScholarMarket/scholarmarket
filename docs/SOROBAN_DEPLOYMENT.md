@@ -182,6 +182,8 @@ pub fn update_sale_terms(
 - `quotes`: Updated asset quotes
 - `payout_shares`: Updated payout distributions
 
+Fails with `MaterialArchived` when the material is Archived or delisted.
+
 ### 3. Set Material Status
 
 Changes the status of a material (Active, Paused, or Archived).
@@ -308,10 +310,17 @@ Emitted when sale terms are updated.
 - Topics: `["material", "sale_terms_updated", material_id, creator]`
 - Data: `[status, quotes, payout_shares]`
 
-### MaterialStatusUpdatedEvent
-Emitted when material status changes.
-- Topics: `["material", "status_updated", material_id, creator]`
-- Data: `[status]`
+### MaterialStatusChangedEvent
+Emitted exactly once per real status change, and never for a no-op call.
+- Topics: `["material", "status_changed", material_id, creator]`
+- Data: `[paused, status]`
+
+`status_updated` was removed in #404. Older deployments published it together with `status_changed` for `set_material_status` calls only, so indexers should follow `status_changed` alone, including when replaying old ledgers.
+
+### MaterialDelistedEvent
+Emitted by `delist` in addition to the status event.
+- Topics: `["material", "delisted", material_id, actor]`
+- Data: `[reason_code]`
 
 ## Mainnet Deployment
 

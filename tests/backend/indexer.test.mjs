@@ -98,3 +98,31 @@ test("createJsonRpcEventSource supports multiple contract ids", async () => {
   ]);
   assert.deepEqual(result, { events: [], nextCursor: "cursor-3", lastLedger: 456 });
 });
+
+test("applyIndexedEvent mirrors material status without creating a material or changing visibility", async () => {
+  const calls = [];
+  const db = {
+    collection: (name) => ({
+      async insertOne() {},
+      async updateOne(...args) { calls.push([name, ...args]); },
+    }),
+  };
+  const now = new Date("2026-12-23T00:00:00Z");
+  await applyIndexedEvent(db, {
+    id: "status-1", type: "material.status_changed", materialId: "m1", status: "paused", paused: true, ledger: 9,
+  }, { now });
+
+  assert.equal(calls.length, 1);
+  const [name, filter, update, options] = calls[0];
+  assert.equal(name, "materials");
+  assert.equal(filter.materialId, "m1");
+  // An older event replayed after a newer one must not match.
+  assert.deepEqual(filter.$or, [
+    { chainStatusLedger: { $exists: false } },
+    { chainStatusLedger: { $lte: 9 } },
+  ]);
+  assert.deepEqual(update, {
+    $set: { chainStatus: "paused", chainPaused: true, chainStatusLedger: 9, updatedAt: now },
+  });
+  assert.equal(options?.upsert ?? false, false);
+});

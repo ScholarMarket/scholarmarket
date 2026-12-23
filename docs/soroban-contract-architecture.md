@@ -305,19 +305,24 @@ Use:
 - refresh marketplace price and asset caches
 - keep frontend quotes honest without reading every contract on every page load
 
-### `material.status_updated`
+### `material.status_changed`
 
-Emitter: `MaterialRegistry`
+Emitter: `MaterialRegistry`. Published exactly once per real status change.
 
 Required fields:
 
 - `materialId`
+- `creator`
+- `paused`
 - `status`
 - `ledger`
 
 Use:
 
 - hide archived or paused materials from purchase flows while preserving entitlement reads
+- the indexer mirrors it to `chainStatus` and `chainPaused` on the material; off-chain `visibility` is not changed
+
+`status_updated` was removed in #404. Older deployments published it together with `status_changed` for `set_material_status` calls only, so indexers should follow `status_changed` alone, including when replaying old ledgers.
 
 ### `purchase.completed`
 
