@@ -50,9 +50,10 @@ export async function GET(request) {
       }
       
       const item = await db.collection("materials").findOne({ 
-        _id: new ObjectId(id), 
+        _id: new ObjectId(id),
+        status: "published",
         deletedAt: null,
-        visibility: "public" 
+        visibility: "public",
       });
 
       if (!item) {
