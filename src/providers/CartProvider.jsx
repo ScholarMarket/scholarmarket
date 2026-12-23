@@ -1,20 +1,97 @@
 'use client';
 
-import { createContext, useContext, useState, useCallback, useMemo, useRef } from 'react';
+import { createContext, useContext, useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import { useToast } from '@/hooks/useToast';
 import { purchaseService } from '@/services/purchaseService';
 import { generateIdempotencyKey, serializeAttemptPayload } from '@/lib/api/clientIdempotency';
 import { useWallet } from '@/hooks/useWallet';
+import { useCartEstimate } from '@/hooks/useCartEstimate';
+import { CART_STORAGE_KEY, cartItemId, parseCartIds, readCartIds, writeCartIds } from '@/lib/cart/cartStorage';
+import { MAX_CART_ITEMS } from '@/lib/cart/constants';
+import { resolveCartItems } from '@/lib/cart/resolveCartItems';
 import { isMainnet } from '@/lib/config/chain';
 
 export const CartContext = createContext(null);
 
 export function CartProvider({ children }) {
   const [cartItems, setCartItems] = useState([]);
+  // Stored IDs whose details aren't loaded yet. null until storage is read
+  // after mount, so the first client render matches the server's empty cart.
+  const [pendingIds, setPendingIds] = useState(null);
   const [isCartOpen, setIsCartOpen] = useState(false);
+  const [promoCode, setPromoCode] = useState(null);
   const toast = useToast();
+  const toastShow = toast.show;
   const { isConnected, address } = useWallet();
   const checkoutAttemptRef = useRef(null);
+  const resolvingIdsRef = useRef(new Set());
+  // Latest cart, readable from async work and the storage listener.
+  const cartRef = useRef({ cartItems, pendingIds });
+  useEffect(() => {
+    cartRef.current = { cartItems, pendingIds };
+  }, [cartItems, pendingIds]);
+
+  const notifyDropped = useCallback((count) => {
+    toastShow({
+      title: 'Cart Updated',
+      message: count === 1
+        ? '1 item is no longer available and was removed from your cart.'
+        : `${count} items are no longer available and were removed from your cart.`,
+      type: 'info',
+      duration: 5000,
+    });
+  }, [toastShow]);
+
+  const loadItems = useCallback(async (ids) => {
+    const resolving = resolvingIdsRef.current;
+    const toLoad = ids.filter((id) => !resolving.has(id));
+    if (toLoad.length === 0) return;
+    toLoad.forEach((id) => resolving.add(id));
+    const { items, gone, failed } = await resolveCartItems(toLoad);
+    toLoad.forEach((id) => resolving.delete(id));
+
+    // IDs removed meanwhile, here or in another tab, are no longer pending.
+    const stillPending = cartRef.current.pendingIds ?? [];
+    const loaded = items.filter((item) => stillPending.includes(cartItemId(item)));
+    const dropped = gone.filter((id) => stillPending.includes(id));
+
+    setCartItems((prev) => {
+      const known = new Set(prev.map(cartItemId));
+      return [...prev, ...loaded.filter((item) => !known.has(cartItemId(item)))];
+    });
+    // Failed IDs stay pending, and stored, so an outage can't empty the cart.
+    setPendingIds((prev) => (prev ?? []).filter((id) => !toLoad.includes(id) || failed.includes(id)));
+    if (dropped.length > 0) notifyDropped(dropped.length);
+  }, [notifyDropped]);
+
+  // Rehydrate once after mount.
+  useEffect(() => {
+    setPendingIds(readCartIds());
+  }, []);
+
+  // Load what's pending, and retry what failed when the cart is opened.
+  const pendingKey = pendingIds?.join(',') ?? '';
+  useEffect(() => {
+    if (pendingKey) loadItems(pendingKey.split(','));
+  }, [pendingKey, isCartOpen, loadItems]);
+
+  useEffect(() => {
+    if (pendingIds === null) return;
+    writeCartIds([...cartItems.map(cartItemId), ...pendingIds]);
+  }, [cartItems, pendingIds]);
+
+  // Follow changes made in other tabs. key is null when storage was cleared.
+  useEffect(() => {
+    const handleStorage = (event) => {
+      if (event.key !== CART_STORAGE_KEY && event.key !== null) return;
+      const ids = parseCartIds(event.key === null ? null : event.newValue);
+      const loaded = new Set(cartRef.current.cartItems.map(cartItemId));
+      setCartItems((prev) => prev.filter((item) => ids.includes(cartItemId(item))));
+      setPendingIds(ids.filter((id) => !loaded.has(id)));
+    };
+    window.addEventListener('storage', handleStorage);
+    return () => window.removeEventListener('storage', handleStorage);
+  }, []);
 
   const addToCart = useCallback((material) => {
     const materialId = material._id || material.id;
@@ -25,6 +102,16 @@ export function CartProvider({ children }) {
         toast.show({
           title: 'Already in Cart',
           message: `"${material.title}" is already in your cart.`,
+          type: 'info',
+          duration: 3000,
+        });
+        return prev;
+      }
+
+      if (prev.length >= MAX_CART_ITEMS) {
+        toast.show({
+          title: 'Cart Full',
+          message: `A cart can hold up to ${MAX_CART_ITEMS} items.`,
           type: 'info',
           duration: 3000,
         });
@@ -60,26 +147,31 @@ export function CartProvider({ children }) {
   const clearCart = useCallback(() => {
     checkoutAttemptRef.current = null;
     setCartItems([]);
+    setPendingIds([]);
+    setPromoCode(null);
   }, []);
 
-  // calculations
-  const totals = useMemo(() => {
-    const subtotal = cartItems.reduce((acc, item) => acc + Number(item.price || 0), 0);
-    const estimatedFees = 0.01; // static XLM transaction fee
-    const grandTotal = subtotal + estimatedFees;
+  // Server-side totals, only fetched while the drawer is showing them.
+  const materialIds = useMemo(() => cartItems.map(cartItemId), [cartItems]);
+  const { status, estimate, retry } = useCartEstimate({
+    materialIds,
+    discountCode: promoCode?.code,
+    enabled: isCartOpen,
+  });
+  const totals = useMemo(() => ({
+    status,
+    byAsset: estimate?.totals ?? [],
+    networkFee: estimate?.networkFee ?? null,
+    retry,
+  }), [status, estimate, retry]);
 
-    // Platform split: 90% Creator, 10% Platform
-    const creatorSplit = subtotal * 0.9;
-    const platformSplit = subtotal * 0.1;
-
-    return {
-      subtotal: Number(subtotal.toFixed(2)),
-      estimatedFees: Number(estimatedFees.toFixed(3)),
-      grandTotal: Number(grandTotal.toFixed(3)),
-      creatorSplit: Number(creatorSplit.toFixed(2)),
-      platformSplit: Number(platformSplit.toFixed(2)),
-    };
-  }, [cartItems]);
+  // An item can be unpublished while it sits in an open cart.
+  const unavailable = estimate?.unavailable;
+  useEffect(() => {
+    if (!unavailable?.length) return;
+    setCartItems((prev) => prev.filter((item) => !unavailable.includes(cartItemId(item))));
+    notifyDropped(unavailable.length);
+  }, [unavailable, notifyDropped]);
 
   const checkout = useCallback(async (email) => {
     if (cartItems.length === 0) {
@@ -177,7 +269,10 @@ export function CartProvider({ children }) {
         duration: 6000,
       });
 
-      setCartItems([]);
+      // Only what was paid for: another tab may have added items meanwhile.
+      const purchased = new Set(cartItems.map(cartItemId));
+      setCartItems((prev) => prev.filter((item) => !purchased.has(cartItemId(item))));
+      setPromoCode(null);
       setIsCartOpen(false);
     } catch (err) {
       console.error('Checkout error:', err);
@@ -192,12 +287,15 @@ export function CartProvider({ children }) {
 
   const value = {
     cartItems,
+    pendingCount: pendingIds?.length ?? 0,
     isCartOpen,
     setIsCartOpen,
     addToCart,
     removeFromCart,
     clearCart,
     totals,
+    promoCode,
+    setPromoCode,
     checkout,
   };
 

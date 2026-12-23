@@ -1,35 +1,30 @@
 'use client';
 
-import { useState, useCallback } from 'react';
+import { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { FaTimes, FaShoppingCart, FaTrash, FaMailBulk } from 'react-icons/fa';
 import Image from 'next/image';
 import { useCart } from '@/hooks/useCart';
 import { useWallet } from '@/hooks/useWallet';
 import CheckoutInvoice from '@/components/CheckoutInvoice';
+import { DEFAULT_CART_ASSET } from '@/lib/cart/constants';
 
 export default function CartDrawer() {
   const {
     cartItems,
+    pendingCount,
     isCartOpen,
     setIsCartOpen,
     removeFromCart,
     totals,
+    promoCode,
+    setPromoCode,
     checkout,
   } = useCart();
 
   const { isConnected, connect } = useWallet();
   const [email, setEmail] = useState('');
   const [isCheckingOut, setIsCheckingOut] = useState(false);
-  const [promoCode, setPromoCode] = useState(null);
-
-  const handlePromoApply = useCallback((promoData) => {
-    setPromoCode(promoData);
-  }, []);
-
-  const handlePromoRemove = useCallback(() => {
-    setPromoCode(null);
-  }, []);
 
   const handleCheckoutClick = async () => {
     if (!isConnected) {
@@ -94,7 +89,12 @@ export default function CartDrawer() {
 
             {/* Cart Items List */}
             <div className="flex-1 overflow-y-auto px-6 py-4 flex flex-col gap-4">
-              {cartItems.length === 0 ? (
+              {pendingCount > 0 && (
+                <p role="status" className="text-xs text-slate-500 dark:text-slate-400">
+                  Restoring {pendingCount} saved {pendingCount === 1 ? 'item' : 'items'}…
+                </p>
+              )}
+              {cartItems.length === 0 && pendingCount > 0 ? null : cartItems.length === 0 ? (
                 <div className="flex-1 flex flex-col items-center justify-center text-center py-12">
                   <div className="w-16 h-16 bg-slate-100 dark:bg-slate-800 rounded-full flex items-center justify-center mb-4">
                     <FaShoppingCart className="text-slate-400 w-6 h-6" />
@@ -147,7 +147,7 @@ export default function CartDrawer() {
                       {/* Price & Delete */}
                       <div className="flex flex-col items-end gap-1.5 shrink-0">
                         <span className="text-xs font-extrabold text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-950/40 px-2 py-0.5 rounded border border-blue-100/50 dark:border-blue-950">
-                          {item.price} XLM
+                          {item.price} {item.currency || DEFAULT_CART_ASSET}
                         </span>
                         <button
                           onClick={() => removeFromCart(itemId)}
@@ -168,13 +168,10 @@ export default function CartDrawer() {
               <div className="border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/50 p-6 flex flex-col gap-4">
                 {/* Checkout Invoice with Promo Support */}
                 <CheckoutInvoice
-                  subtotal={totals.subtotal}
-                  estimatedFees={totals.estimatedFees}
-                  creatorSplit={totals.creatorSplit}
-                  platformSplit={totals.platformSplit}
+                  totals={totals}
                   promoCode={promoCode}
-                  onPromoApply={handlePromoApply}
-                  onPromoRemove={handlePromoRemove}
+                  onPromoApply={setPromoCode}
+                  onPromoRemove={() => setPromoCode(null)}
                   disabled={isCheckingOut}
                 />
 
@@ -201,7 +198,7 @@ export default function CartDrawer() {
                 {/* Checkout/Wallet Action Button */}
                 <button
                   onClick={handleCheckoutClick}
-                  disabled={isCheckingOut || !email || !email.includes('@')}
+                  disabled={isCheckingOut || !email || !email.includes('@') || (isConnected && totals.status !== 'ready')}
                   className="w-full bg-blue-600 hover:bg-blue-700 active:scale-[0.98] disabled:opacity-50 text-white font-bold text-xs py-3 rounded-xl shadow-lg shadow-blue-500/25 transition-all flex items-center justify-center gap-2"
                 >
                   {isCheckingOut ? (

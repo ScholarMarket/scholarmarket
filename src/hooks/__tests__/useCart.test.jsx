@@ -39,6 +39,7 @@ function createWrapper() {
 describe('useCart', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    window.localStorage.clear();
   });
 
   describe('add to cart', () => {
@@ -198,86 +199,22 @@ describe('useCart', () => {
     });
   });
 
-  describe('totals calculation', () => {
-    it('calculates correct subtotal for single item', () => {
+  describe('totals', () => {
+    // Pricing itself is covered in CartProvider.test.jsx and
+    // tests/routes/checkout-estimate.route.test.js.
+    it('computes nothing on the client', () => {
       const { result } = renderHook(() => useCart(), { wrapper: createWrapper() });
 
-      const item = { _id: '1', title: 'Item', price: 10 };
-
       act(() => {
-        result.current.addToCart(item);
+        result.current.addToCart({ _id: '1', title: 'Item', price: 100 });
       });
 
-      expect(result.current.totals.subtotal).toBe(10);
-    });
-
-    it('calculates correct subtotal for multiple items', () => {
-      const { result } = renderHook(() => useCart(), { wrapper: createWrapper() });
-
-      const items = [
-        { _id: '1', title: 'Item 1', price: 5.5 },
-        { _id: '2', title: 'Item 2', price: 10.25 },
-        { _id: '3', title: 'Item 3', price: 7.75 },
-      ];
-
-      act(() => {
-        items.forEach((item) => result.current.addToCart(item));
+      expect(result.current.totals).toEqual({
+        status: 'idle',
+        byAsset: [],
+        networkFee: null,
+        retry: expect.any(Function),
       });
-
-      expect(result.current.totals.subtotal).toBe(23.5);
-    });
-
-    it('includes estimated transaction fee', () => {
-      const { result } = renderHook(() => useCart(), { wrapper: createWrapper() });
-
-      const item = { _id: '1', title: 'Item', price: 10 };
-
-      act(() => {
-        result.current.addToCart(item);
-      });
-
-      expect(result.current.totals.estimatedFees).toBe(0.01);
-    });
-
-    it('calculates correct grand total', () => {
-      const { result } = renderHook(() => useCart(), { wrapper: createWrapper() });
-
-      const item = { _id: '1', title: 'Item', price: 10 };
-
-      act(() => {
-        result.current.addToCart(item);
-      });
-
-      expect(result.current.totals.grandTotal).toBe(10.01);
-    });
-
-    it('calculates creator split (90%) and platform split (10%)', () => {
-      const { result } = renderHook(() => useCart(), { wrapper: createWrapper() });
-
-      const item = { _id: '1', title: 'Item', price: 100 };
-
-      act(() => {
-        result.current.addToCart(item);
-      });
-
-      expect(result.current.totals.creatorSplit).toBe(90);
-      expect(result.current.totals.platformSplit).toBe(10);
-    });
-
-    it('handles mixed decimal prices', () => {
-      const { result } = renderHook(() => useCart(), { wrapper: createWrapper() });
-
-      const items = [
-        { _id: '1', title: 'Item 1', price: 5.99 },
-        { _id: '2', title: 'Item 2', price: 2.49 },
-      ];
-
-      act(() => {
-        items.forEach((item) => result.current.addToCart(item));
-      });
-
-      const expectedSubtotal = 8.48;
-      expect(result.current.totals.subtotal).toBeCloseTo(expectedSubtotal, 1);
     });
   });
 

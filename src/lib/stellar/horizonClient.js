@@ -281,7 +281,7 @@ export async function buildChangeTrustXdr(publicKey, assetCode, issuerAddress, l
   const resolvedLimit = limit ?? '922337203685.4775807';
 
   const account = await loadAccount(publicKey);
-  const { feeStroops } = await (await import('./checkoutService.js')).calculateDynamicFee();
+  const { feeStroops } = await (await import('./dynamicFee.js')).calculateDynamicFee();
 
   const asset = new Asset(assetCode, resolvedIssuer);
 

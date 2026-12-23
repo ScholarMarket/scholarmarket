@@ -1361,6 +1361,75 @@ paths:
   # ---------------------------------------------------------------------------
   # Checkout
   # ---------------------------------------------------------------------------
+  /api/checkout/estimate:
+    get:
+      summary: Estimate the totals of a cart
+      operationId: estimateCart
+      tags: [Checkout]
+      description: |
+        Prices up to 50 items exactly as `POST /api/checkout/initiate` would,
+        without creating checkout intents. Prices, discounts and the tax region
+        are resolved on the server. Totals are grouped by asset and never summed
+        across assets. The network fee is reported separately, in XLM.
+      security: []
+      parameters:
+        - name: materialIds
+          in: query
+          required: true
+          schema:
+            type: string
+          description: Comma-separated material IDs. Prefix bundle IDs with `bundle:`.
+        - name: discountCode
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Cart estimate
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        materialId: { type: string }
+                        asset: { type: string }
+                        originalAmount: { type: string }
+                        discountPercentage: { type: number }
+                        discountBps: { type: integer }
+                        discountAmount: { type: string }
+                        finalBaseAmount: { type: string }
+                        taxAmount: { type: string }
+                        taxRateBps: { type: integer }
+                        totalAmount: { type: string }
+                  totals:
+                    type: array
+                    description: One entry per asset, amounts as 7-decimal strings.
+                    items:
+                      type: object
+                      properties:
+                        asset: { type: string }
+                        subtotal: { type: string }
+                        discount: { type: string }
+                        tax: { type: string }
+                        total: { type: string }
+                  unavailable:
+                    type: array
+                    description: Requested IDs that no longer exist or aren't public.
+                    items: { type: string }
+                  networkFee:
+                    type: object
+                    properties:
+                      asset: { type: string }
+                      amount: { type: string }
+        "400":
+          $ref: "#/components/responses/BadRequest"
   /api/checkout/initiate:
     get:
       summary: Estimate tax for a checkout

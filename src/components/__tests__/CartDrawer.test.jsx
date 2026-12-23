@@ -1,224 +1,129 @@
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { useEffect } from 'react';
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { axe } from 'jest-axe';
+
+const { toast, wallet, estimateCart, getMaterialDetail, createPurchase } = vi.hoisted(() => ({
+  toast: { show: vi.fn(() => 'toast'), update: vi.fn() },
+  wallet: { isConnected: true, address: 'GBUYER', connect: vi.fn() },
+  estimateCart: vi.fn(),
+  getMaterialDetail: vi.fn(),
+  createPurchase: vi.fn(),
+}));
+
+vi.mock('@/hooks/useToast', () => ({ useToast: () => toast }));
+vi.mock('@/hooks/useWallet', () => ({ useWallet: () => wallet }));
+vi.mock('@/services/purchaseService', () => ({ purchaseService: { estimateCart, createPurchase } }));
+vi.mock('@/services/materialService', () => ({ materialService: { getMaterialDetail } }));
+vi.mock('@/lib/stellar/checkoutBalance', () => ({ validateCheckoutBalance: vi.fn() }));
+vi.mock('next/image', () => ({
+  // eslint-disable-next-line @next/next/no-img-element
+  default: ({ src, alt }) => <img src={src} alt={alt} />,
+}));
+
 import CartDrawer from '../CartDrawer';
-import { CartProvider } from '@/providers/CartProvider';
-import { ReactNode } from 'react';
-import { axe, toHaveNoViolations } from 'jest-axe';
+import { CartProvider, useCart } from '@/providers/CartProvider';
+import { CART_STORAGE_KEY } from '@/lib/cart/cartStorage';
 
-expect.extend(toHaveNoViolations);
-
-const mockToast = {
-  show: vi.fn((config) => `toast_${Date.now()}`),
-  update: vi.fn(),
+const ITEMS = [
+  { _id: 'm1', title: 'Calculus Notes', author: 'Ada', price: 10, currency: 'USDC' },
+  { _id: 'm2', title: 'Physics Slides', author: 'Uche', price: 5 },
+];
+const PRICES = {
+  m1: { asset: 'USDC', subtotal: '10.0000000', discount: '0.0000000', tax: '1.9000000', total: '11.9000000' },
+  m2: { asset: 'XLM', subtotal: '5.0000000', discount: '0.0000000', tax: '0.9500000', total: '5.9500000' },
 };
 
-vi.mock('@/hooks/useToast', () => ({
-  useToast: () => mockToast,
-}));
-
-vi.mock('@/hooks/useWallet', () => ({
-  useWallet: () => ({
-    isConnected: true,
-    address: 'GBW7ECQFYB5TQRWJFYMGR3M7DGMXVR3MNXLBDBKVCMZVB7YNIPNXDRG',
-    connect: vi.fn(),
-  }),
-}));
-
-vi.mock('@/services/purchaseService', () => ({
-  purchaseService: {
-    createPurchase: vi.fn().mockResolvedValue({ success: true }),
-  },
-}));
-
-vi.mock('@/lib/config/chain', () => ({
-  isMainnet: false,
-}));
-
-vi.mock('next/image', () => ({
-  default: ({ src, alt, ...props }) => (
-    <img src={src} alt={alt} {...props} />
-  ),
-}));
-
-function createCartWrapper() {
-  return function Wrapper({ children }) {
-    return <CartProvider>{children}</CartProvider>;
-  };
+function OpenCart({ items }) {
+  const { addToCart, setIsCartOpen } = useCart();
+  useEffect(() => {
+    items.forEach(addToCart);
+    setIsCartOpen(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  return null;
 }
 
+function renderOpenCart(items = []) {
+  return render(<CartProvider><OpenCart items={items} /><CartDrawer /></CartProvider>);
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  window.localStorage.clear();
+  wallet.isConnected = true;
+  estimateCart.mockImplementation(async (ids) => ({
+    totals: ids.map((id) => PRICES[id]),
+    unavailable: [],
+    networkFee: { asset: 'XLM', amount: '0.0000200' },
+  }));
+});
+
 describe('CartDrawer', () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
+  it('renders nothing while closed', () => {
+    render(<CartProvider><CartDrawer /></CartProvider>);
+    expect(screen.queryByText('Your Learning Drawer')).toBeNull();
   });
 
-  describe('drawer visibility', () => {
-    it('renders without cart items initially', () => {
-      render(<CartDrawer />, { wrapper: createCartWrapper() });
-
-      const drawer = screen.queryByText('Your Learning Drawer');
-      if (drawer) {
-        // Cart is open
-        expect(screen.getByText('Your cart is empty')).toBeInTheDocument();
-      }
-    });
-
-    it('shows close button with aria-label', () => {
-      render(<CartDrawer />, { wrapper: createCartWrapper() });
-
-      // The close button should exist in the drawer when expanded
-      const closeButton = screen.queryByLabelText('Close cart');
-      expect(closeButton).toBeTruthy();
-    });
+  it('shows the empty state and closes', async () => {
+    renderOpenCart();
+    expect(await screen.findByText('Your cart is empty')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Close cart' }));
+    await waitFor(() => expect(screen.queryByText('Your Learning Drawer')).toBeNull());
   });
 
-  describe('cart items display', () => {
-    it('renders cart items with title, author and price', async () => {
-      const { getByRole, getByText } = render(<CartDrawer />, {
-        wrapper: createCartWrapper(),
-      });
+  it("lists items in their own currency with the server's totals per asset", async () => {
+    renderOpenCart(ITEMS);
+    expect(await screen.findByText('Calculus Notes')).toBeInTheDocument();
+    expect(screen.getByText('10 USDC')).toBeInTheDocument();
+    expect(screen.getByText('5 XLM')).toBeInTheDocument();
 
-      // We need to interact with the cart through its context
-      // This is tested at the CartProvider level
-      expect(screen.getByRole('button', { hidden: true })).toBeTruthy();
-    });
+    const usdc = await screen.findByRole('region', { name: 'USDC totals' });
+    expect(within(usdc).getByText('11.90 USDC')).toBeInTheDocument();
+    expect(within(screen.getByRole('region', { name: 'XLM totals' })).getByText('5.95 XLM')).toBeInTheDocument();
+    expect(screen.getByText('0.00002 XLM')).toBeInTheDocument();
   });
 
-  describe('remove item functionality', () => {
-    it('renders remove buttons for each item', () => {
-      render(<CartDrawer />, { wrapper: createCartWrapper() });
-
-      // Items are rendered via CartProvider context
-      // Individual item removal is handled through the context
-      expect(screen.queryByRole('button')).toBeTruthy();
-    });
+  it('removes an item and re-prices the rest', async () => {
+    renderOpenCart(ITEMS);
+    await screen.findByRole('region', { name: 'USDC totals' });
+    await userEvent.click(screen.getAllByTitle('Remove item')[0]);
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'USDC totals' })).toBeNull());
+    expect(await screen.findByRole('region', { name: 'XLM totals' })).toBeInTheDocument();
+    expect(estimateCart).toHaveBeenLastCalledWith(['m2'], null, expect.anything());
   });
 
-  describe('drawer focus management', () => {
-    it('renders drawer panel with correct layout', () => {
-      render(<CartDrawer />, { wrapper: createCartWrapper() });
-
-      const header = screen.queryByText('Your Learning Drawer');
-      if (header) {
-        expect(header).toBeInTheDocument();
-      }
-    });
+  it('only allows checkout with an email and a loaded total', async () => {
+    let finish;
+    estimateCart.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+    renderOpenCart([ITEMS[1]]);
+    const button = await screen.findByRole('button', { name: /consolidated checkout/i });
+    await userEvent.type(screen.getByLabelText('DELIVERY EMAIL ADDRESS'), 'a@b.co');
+    expect(button).toBeDisabled();
+    finish({ totals: [PRICES.m2], unavailable: [], networkFee: null });
+    await waitFor(() => expect(button).toBeEnabled());
   });
 
-  describe('accessibility', () => {
-    it('renders drawer with accessible structure', async () => {
-      const { container } = render(<CartDrawer />, {
-        wrapper: createCartWrapper(),
-      });
-
-      const results = await axe(container);
-      expect(results).toHaveNoViolations();
-    });
-
-    it('close button has accessible label', () => {
-      render(<CartDrawer />, { wrapper: createCartWrapper() });
-
-      const closeButton = screen.queryByLabelText('Close cart');
-      if (closeButton) {
-        expect(closeButton).toHaveAttribute('aria-label', 'Close cart');
-      }
-    });
-
-    it('email input has proper label association', () => {
-      render(<CartDrawer />, { wrapper: createCartWrapper() });
-
-      const emailLabel = screen.queryByText('DELIVERY EMAIL ADDRESS');
-      if (emailLabel) {
-        expect(emailLabel).toBeInTheDocument();
-      }
-    });
+  it('asks a disconnected buyer to connect a wallet', async () => {
+    wallet.isConnected = false;
+    renderOpenCart([ITEMS[1]]);
+    await userEvent.type(await screen.findByLabelText('DELIVERY EMAIL ADDRESS'), 'a@b.co');
+    await userEvent.click(screen.getByRole('button', { name: /connect wallet/i }));
+    expect(wallet.connect).toHaveBeenCalledTimes(1);
   });
 
-  describe('checkout button states', () => {
-    it('renders checkout button with appropriate label when disconnected', () => {
-      vi.mocked(vi.mocked(vi.mocked(vi.mocked(vi.mocked(vi.mocked(vi.mocked(vi.mocked(vi.mocked(vi.mocked(
-        vi.resetModules()
-      ))))))))))
-
-      // This test verifies wallet connection status display
-      render(<CartDrawer />, { wrapper: createCartWrapper() });
-
-      const checkoutButton = screen.queryByRole('button', {
-        name: /checkout|wallet/i,
-      });
-
-      if (checkoutButton) {
-        expect(checkoutButton).toBeInTheDocument();
-      }
-    });
-
-    it('disables checkout button when email is invalid', () => {
-      render(<CartDrawer />, { wrapper: createCartWrapper() });
-
-      const checkoutButton = screen.queryByRole('button', {
-        name: /checkout|consolidated/i,
-      });
-
-      if (checkoutButton) {
-        // Button should be disabled without valid email
-        expect(checkoutButton.disabled).toBeDefined();
-      }
-    });
-
-    it('enables checkout button with valid email', async () => {
-      render(<CartDrawer />, { wrapper: createCartWrapper() });
-
-      const emailInput = screen.queryByPlaceholderText(
-        /learner@scholarmarket/i
-      );
-
-      if (emailInput) {
-        fireEvent.change(emailInput, {
-          target: { value: 'test@example.com' },
-        });
-
-        await waitFor(() => {
-          const checkoutButton = screen.queryByRole('button', {
-            name: /checkout|consolidated/i,
-          });
-
-          if (checkoutButton) {
-            expect(!checkoutButton.disabled).toBeDefined();
-          }
-        });
-      }
-    });
+  it('says saved items are being restored instead of showing an empty cart', async () => {
+    window.localStorage.setItem(CART_STORAGE_KEY, '["m2"]');
+    getMaterialDetail.mockReturnValue(new Promise(() => {}));
+    renderOpenCart();
+    expect(await screen.findByText(/Restoring 1 saved item…/)).toBeInTheDocument();
+    expect(screen.queryByText('Your cart is empty')).toBeNull();
   });
 
-  describe('overlay functionality', () => {
-    it('renders backdrop overlay', () => {
-      const { container } = render(<CartDrawer />, {
-        wrapper: createCartWrapper(),
-      });
-
-      // Overlay is part of the AnimatePresence structure
-      const backdrop = container.querySelector('[class*="backdrop"]');
-      expect(backdrop).toBeTruthy();
-    });
-  });
-
-  describe('empty cart state', () => {
-    it('shows empty state message', () => {
-      render(<CartDrawer />, { wrapper: createCartWrapper() });
-
-      // Empty state is conditional in the component
-      const emptyMessage = screen.queryByText(/your cart is empty/i);
-      if (emptyMessage) {
-        expect(emptyMessage).toBeInTheDocument();
-      }
-    });
-
-    it('shows browse button in empty state', () => {
-      render(<CartDrawer />, { wrapper: createCartWrapper() });
-
-      const browseButton = screen.queryByText(/start browsing/i);
-      if (browseButton) {
-        expect(browseButton).toBeInTheDocument();
-      }
-    });
+  it('has no accessibility violations with items', async () => {
+    const { container } = renderOpenCart(ITEMS);
+    await screen.findByRole('region', { name: 'USDC totals' });
+    expect(await axe(container)).toHaveNoViolations();
   });
 });

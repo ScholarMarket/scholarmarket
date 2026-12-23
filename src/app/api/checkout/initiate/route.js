@@ -4,9 +4,9 @@ import { NextResponse } from 'next/server';
 import { getUserFromCookie } from "@/lib/api/auth";
 import { applyTaxToCheckout } from '@/lib/checkout/taxEstimator';
 import { getTrustedClientIp, normalizeClaimedCountry } from '@/lib/checkout/buyerLocation';
-import { applyDiscountBps, formatStroops, percentToBps, toStroops } from '@/lib/checkout/amounts';
+import { priceCheckoutItem } from '@/lib/checkout/pricing';
 import { getDb } from '@/lib/mongodb';
-import { findMaterial, verifyDiscount } from '@/lib/checkout/discountVerifier';
+import { findMaterial } from '@/lib/checkout/discountVerifier';
 import { checkBuyerTrustline } from '@/lib/stellar/horizonClient';
 import { withApiHardening } from "@/lib/api/hardening";
 import { withIdempotency } from "@/lib/api/idempotency";
@@ -46,22 +46,6 @@ const handleInitiateCheckout = withIdempotency(async function initiateCheckoutHa
     if (!material) {
       return NextResponse.json({ error: 'Material not found' }, { status: 404 });
     }
-    const basePrice = material.price;
-
-    // Verify discount code if supplied
-    let discountPercentage = 0;
-    if (discountCode) {
-      const discountResult = await verifyDiscount(discountCode, materialId);
-      if (discountResult.valid) {
-        discountPercentage = discountResult.discountAmountPercent || 0;
-      }
-    }
-
-    // Exact stroop arithmetic: discount in basis points, rounded half-up once.
-    const baseStroops = toStroops(basePrice);
-    const discountBps = percentToBps(discountPercentage);
-    const { discountStroops, finalStroops } = applyDiscountBps(baseStroops, discountBps);
-    const finalBaseAmount = Number(formatStroops(finalStroops));
 
     const buyerAddress = user.walletAddress || user.address || user.id;
 
@@ -82,11 +66,12 @@ const handleInitiateCheckout = withIdempotency(async function initiateCheckoutHa
     const ipAddress = getTrustedClientIp(req.headers);
     const claimedCountry = normalizeClaimedCountry(buyerCountry);
 
-    // Apply tax estimation to the verified and discounted base amount
-    const checkoutWithTax = await applyTaxToCheckout({
+    // Discount and tax, shared with the cart estimate so the two always agree.
+    const { amounts, checkoutWithTax } = await priceCheckoutItem({
       materialId,
-      amount: finalBaseAmount,
+      price: material.price,
       asset,
+      discountCode,
       buyerIp: ipAddress,
       buyerAddress,
     });
@@ -101,15 +86,8 @@ const handleInitiateCheckout = withIdempotency(async function initiateCheckoutHa
       materialId,
       buyerAddress,
       // Amounts are 7-decimal strings computed from integer stroops.
-      originalAmount: formatStroops(baseStroops),
+      ...amounts,
       discountCode: discountCode || null,
-      discountPercentage,
-      discountBps: Number(discountBps),
-      discountAmount: formatStroops(discountStroops),
-      finalBaseAmount: formatStroops(finalStroops),
-      taxAmount: formatStroops(toStroops(checkoutWithTax.taxAmount)),
-      taxRateBps: checkoutWithTax.taxRateBps,
-      totalAmount: formatStroops(toStroops(checkoutWithTax.totalAmount)),
       asset,
       geolocation: checkoutWithTax.geolocation,
       claimedCountry,
