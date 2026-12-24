@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Image from "next/image";
-import { AnimatePresence, motion } from "framer-motion";
+import BottomSheet from "@/components/ui/BottomSheet";
 import { FaExclamationTriangle, FaTimes } from "react-icons/fa";
 import { useWallet } from "@/hooks/useWallet";
 import useFocusTrap from "@/hooks/useFocusTrap";
@@ -210,10 +210,7 @@ export default function BuyNowModal({
   const { execute: executeStellarTx } = useStellarTransaction();
 
   const isReceiptVisible = receiptStatus !== "idle";
-  const explorerHint = useMemo(
-    () => (receipt?.transactionHash ? getExplorerTxUrl(receipt.transactionHash) : activeTransaction.explorerUrl),
-    [activeTransaction.explorerUrl, receipt?.transactionHash],
-  );
+  const explorerHint = receipt?.transactionHash ? getExplorerTxUrl(receipt.transactionHash) : activeTransaction.explorerUrl;
 
   const resetCheckout = () => {
     setShowWallet(false);
@@ -613,10 +610,7 @@ export default function BuyNowModal({
                   </button>
                 )}
               </div>
-            </motion.div>
-          </>
-        ) : null}
-      </AnimatePresence>
+      </BottomSheet>
 
       <CheckoutReceiptModal
         isOpen={isOpen && isReceiptVisible}

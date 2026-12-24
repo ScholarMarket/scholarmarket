@@ -1,7 +1,8 @@
 'use client';
 
+import BottomSheet from '@/components/ui/BottomSheet';
 import { useState, useCallback } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
+import { motion } from 'framer-motion';
 import { FaTimes, FaShoppingCart, FaTrash, FaMailBulk } from 'react-icons/fa';
 import Image from 'next/image';
 import { useCart } from '@/hooks/useCart';
@@ -40,8 +41,7 @@ export default function CartDrawer() {
     }
     
     setIsCheckingOut(true);
-    await checkout(email);
-    setIsCheckingOut(false);
+    try { await checkout(email); } finally { setIsCheckingOut(false); }
   };
 
   return (
@@ -209,7 +209,7 @@ export default function CartDrawer() {
                 {/* Checkout/Wallet Action Button */}
                 <button
                   onClick={handleCheckoutClick}
-                  disabled={isCheckingOut || !email || !email.includes('@')}
+                  disabled={isCheckingOut || (isConnected && (!email || !email.includes('@')))}
                   className="w-full bg-blue-600 hover:bg-blue-700 active:scale-[0.98] disabled:opacity-50 text-white font-bold text-xs py-3 rounded-xl shadow-lg shadow-blue-500/25 transition-all flex items-center justify-center gap-2"
                 >
                   {isCheckingOut ? (
@@ -234,9 +234,6 @@ export default function CartDrawer() {
                 )}
               </div>
             )}
-          </motion.div>
-        </>
-      )}
-    </AnimatePresence>
+    </BottomSheet>
   );
 }

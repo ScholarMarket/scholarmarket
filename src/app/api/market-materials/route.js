@@ -1,3 +1,4 @@
+import { publicMaterial } from "@/lib/materials/publicMaterial";
 // Resolves: Implement the endpoint to retrieve and paginate the list of available educational materials.
 export const dynamic = "force-dynamic";
 
@@ -5,7 +6,7 @@ import { NextResponse } from "next/server";
 import { auditLog } from "@/lib/api/audit";
 import { withApiHardening } from "@/lib/api/hardening";
 import { parsePagination } from "@/lib/api/validation";
-import { buildMarketplaceDiscoveryQuery, buildMarketplaceSort } from "@/lib/backend/marketplaceDiscovery";
+import { searchMaterials } from "@/lib/backend/materialSearch";
 import { getDb } from "@/lib/mongodb";
 import { ObjectId } from "mongodb";
 import { cacheGet, cacheSet } from "@/lib/cache/redis";
@@ -16,18 +17,18 @@ export const runtime = "nodejs";
 
 function sanitizeMaterial(doc) {
   if (!doc) return doc;
-  const { storageKey, fileUrl, metadataUrl, ...safe } = doc;
+  const safe = publicMaterial(withRevisionHistory(doc));
   const averageScore = Number(safe.averageScore ?? safe.rating ?? 0) || 0;
   const feedbackCount = Number(safe.feedbackCount ?? safe.reviewsCount ?? 0) || 0;
 
-  return withRevisionHistory({
+  return publicMaterial(withRevisionHistory({
     ...safe,
     averageScore,
     rating: averageScore,
     feedbackCount,
     reviewsCount: feedbackCount,
     userAddress: safe.userAddress ?? safe.ownerAddress ?? null,
-  });
+  }));
 }
 
 // GET /api/market-materials
@@ -36,7 +37,7 @@ export async function GET(request) {
   return withApiHardening(
     request,
     { route: "market-materials", rateLimit: { limit: 120, windowMs: 60_000 } },
-    async () => {
+    async (requestLogger) => {
   try {
     const db = await getDb();
 
@@ -50,9 +51,10 @@ export async function GET(request) {
       }
       
       const item = await db.collection("materials").findOne({ 
-        _id: new ObjectId(id), 
+        _id: new ObjectId(id),
+        status: "published",
         deletedAt: null,
-        visibility: "public" 
+        visibility: "public",
       });
 
       if (!item) {
@@ -68,32 +70,26 @@ export async function GET(request) {
     // 2️⃣ Handle list fetch
     const { page, pageSize } = parsePagination(url.searchParams);
 
-    const cacheKey = `market-materials:${url.searchParams.toString()}`;
+    const cacheKey = `market-materials:private-v1:${url.searchParams.toString()}`;
     const cached = await cacheGet(cacheKey);
     if (cached) {
-      return withReadCache(request, cached, {
+      return withReadCache(request, publicMaterial(cached), {
         scope: "public",
         endpoint: "market-materials",
       });
     }
 
-    const query = buildMarketplaceDiscoveryQuery(url.searchParams);
-    const sort = buildMarketplaceSort(url.searchParams.get("sortBy"));
-
-    const total = await db.collection("materials").countDocuments(query);
-    const items = await db
-      .collection("materials")
-      .find(query)
-      .sort(sort)
-      .skip((page - 1) * pageSize)
-      .limit(pageSize)
-      .toArray();
+    const { items, total, facets } = await searchMaterials(db, url.searchParams, {
+      page,
+      pageSize,
+      logger: requestLogger,
+    });
 
     const normalized = items.map(sanitizeMaterial);
 
     const totalPages = Math.max(1, Math.ceil(total / pageSize));
 
-    const payload = { items: normalized, page, pageSize, total, totalPages };
+    const payload = { items: normalized, page, pageSize, total, totalPages, facets };
     await cacheSet(cacheKey, payload, 600);
 
     return withReadCache(request, payload, {

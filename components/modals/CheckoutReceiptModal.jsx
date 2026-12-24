@@ -18,7 +18,7 @@ const STATE_COPY = {
   signing: {
     eyebrow: "Wallet signature",
     title: "Approve your Stellar checkout",
-    message: "Your wallet is preparing the signed transaction for this encrypted material.",
+    message: "Your wallet is preparing the signed transaction for this protected material.",
     tone: "blue",
     icon: FaSpinner,
   },
@@ -32,7 +32,7 @@ const STATE_COPY = {
   success: {
     eyebrow: "Receipt ready",
     title: "Purchase confirmed",
-    message: "Your entitlement is active. Download now to request file decryption.",
+    message: "Your entitlement is active. Download now to access your protected file.",
     tone: "emerald",
     icon: FaCheckCircle,
   },
@@ -124,9 +124,7 @@ export default function CheckoutReceiptModal({
   const receiptRef = useFocusTrap(isOpen, isBusy ? () => {} : onClose);
 
   return (
-    <AnimatePresence>
-      {isOpen ? (
-        <>
+    <BottomSheet isOpen={isOpen} onClose={() => { if (!isBusy) onClose?.(); }} title={copy.title} hideHeader size="xl">
           <style>{`
             @media print {
               body { margin: 0; padding: 0; background: white; }
@@ -299,14 +297,11 @@ export default function CheckoutReceiptModal({
                   ) : null}
 
                   <div className="inline-flex flex-1 items-center justify-center gap-2 rounded-2xl border border-slate-200 bg-white px-5 py-3 text-center text-sm font-semibold text-slate-600">
-                    <FaLockOpen className="text-emerald-500" /> Entitlement-backed file decryption
+                    <FaLockOpen className="text-emerald-500" /> Protected file access
                   </div>
                 </div>
               </div>
             </div>
-          </motion.div>
-        </>
-      ) : null}
-    </AnimatePresence>
+    </BottomSheet>
   );
 }
