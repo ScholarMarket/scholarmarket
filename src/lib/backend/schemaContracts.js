@@ -79,6 +79,10 @@ export const REQUIRED_INDEXES = {
       keys: { category: 1, price: 1, title: 1, description: 1 },
       options: { name: "materials_search_compound_idx", background: true },
     },
+    {
+      keys: { creatorAddressLower: 1, status: 1, publishedAt: -1, _id: -1 },
+      options: { name: "materials_feed_idx", background: true, sparse: true },
+    },
   ],
   purchases: [
     { keys: { sellerAddress: 1, asset: 1, status: 1 }, options: { name: "purchase_creator_balance_idx" } },
