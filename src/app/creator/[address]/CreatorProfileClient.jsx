@@ -1,7 +1,8 @@
 'use client';
 
+import SaveMaterialButton from "@/components/materials/SaveMaterialButton";
 import { useState, useEffect } from 'react';
-import { useParams } from 'next/navigation';
+import { notFound, useParams } from 'next/navigation';
 import Image from 'next/image';
 import Link from 'next/link';
 import {
@@ -30,10 +31,10 @@ import { useMarketplaceMaterials } from '@/hooks/api/useMaterials';
 import { useCart } from '@/hooks/useCart';
 import { useComparison } from '@/hooks/useComparison';
 import { useUpdateProfile } from '@/hooks/api/useProfile';
+import { getDynamicSegment } from '@/lib/dynamicParams';
 
-export default function CreatorProfilePage({ address: initialAddress, initialProfile, initialMaterials = [] }) {
-  const params = useParams();
-  const address = initialAddress || String(params.address);
+function CreatorProfileContent({ address: initialAddress, initialProfile, initialMaterials = [] }) {
+  const address = initialAddress;
 
   // States
   const [activeTab, setActiveTab] = useState('uploads'); // 'uploads' | 'reviews' | 'about'
@@ -481,8 +482,9 @@ export default function CreatorProfilePage({ address: initialAddress, initialPro
                         <article
                           key={materialId}
                           role="listitem"
-                          className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden shadow-sm hover:shadow-md hover:border-blue-400/40 dark:hover:border-blue-800/40 transition-all duration-300 flex flex-col group"
+                          className="relative bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden shadow-sm hover:shadow-md hover:border-blue-400/40 dark:hover:border-blue-800/40 transition-all duration-300 flex flex-col group"
                         >
+                          <SaveMaterialButton material={material} />
                           {/* Card Thumbnail */}
                           <div className="relative w-full h-32 bg-slate-100 dark:bg-slate-800 overflow-hidden border-b border-slate-100 dark:border-slate-800">
                             <Image
@@ -548,7 +550,7 @@ export default function CreatorProfilePage({ address: initialAddress, initialPro
                                   }`}
                                 >
                                   <FaExchangeAlt className="w-2.5 h-2.5" />
-                                  {isAlreadyInComp ? 'Contrasted' : 'Contrast'}
+                                  {isAlreadyInComp ? 'Added' : 'Add to Compare'}
                                 </button>
 
                                 {/* Cart button */}
@@ -843,4 +845,11 @@ export default function CreatorProfilePage({ address: initialAddress, initialPro
       </main>
     </>
   );
+}
+
+export default function CreatorProfilePage(props) {
+  const params = useParams();
+  const routeAddress = getDynamicSegment(params, "address");
+  if (!props.address && !routeAddress) notFound();
+  return <CreatorProfileContent {...props} address={props.address || routeAddress} />;
 }

@@ -1,5 +1,7 @@
+import { logger } from "../logger.js";
 const SAFE_FIELDS = new Set([
   "event",
+  "ipHash",
   "route",
   "method",
   "status",
@@ -10,6 +12,7 @@ const SAFE_FIELDS = new Set([
   "cursor",
   "eventId",
   "target",
+  "payloadDiff",
 ]);
 
 export function auditLog(fields) {
@@ -17,11 +20,11 @@ export function auditLog(fields) {
 
   for (const [key, value] of Object.entries(fields || {})) {
     if (SAFE_FIELDS.has(key) && value !== undefined && value !== null) {
-      entry[key] = String(value).slice(0, 300);
+      entry[key] = key === "payloadDiff" ? JSON.stringify(value).slice(0, 2000) : String(value).slice(0, 300);
     }
   }
 
-  console.info(JSON.stringify(entry));
+  logger.info(entry);
 
   void import("../mongodb.js")
     .then(async ({ getDb }) => {

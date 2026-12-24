@@ -9,128 +9,26 @@ import { NextResponse } from "next/server.js";
 import { isProtectedDashboardPath, verifyDashboardToken } from "./lib/auth/session.js";
 import { logger } from "./lib/logger.js";
 import { slidingWindowRateLimit } from "./lib/rateLimit.js";
+import { verifyCsrf } from "./lib/security/csrf.js";
 import crypto from "crypto";
+import { HARDENED_API_ROUTES } from "./lib/api/hardeningCoverage.js";
 
-/**
- * Mutating HTTP methods that must be protected against CSRF attacks.
- */
-const MUTATING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
-
-/**
- * Sensitive API routes requiring double-submit CSRF verification when cookie-authenticated.
- */
-const SENSITIVE_ROUTE_PATTERN = /^\/api\/(admin|checkout|materials\/upload|users|verification)(\/|$)/;
-
-function isSameOrigin(request) {
-  const secFetchSite = request.headers.get("sec-fetch-site");
-  if (secFetchSite && secFetchSite.toLowerCase() === "cross-site") {
-    return false;
-  }
-
-  const origin = request.headers.get("origin");
-  if (origin) {
-    try {
-      const originUrl = new URL(origin);
-      const hostHeader = request.headers.get("x-forwarded-host") || request.headers.get("host") || request.nextUrl.host;
-      const expectedHost = hostHeader.split(":")[0];
-      const originHost = originUrl.hostname;
-
-      if (originUrl.origin === request.nextUrl.origin) {
-        return true;
-      }
-
-      if (originHost === expectedHost || originUrl.host === hostHeader) {
-        return true;
-      }
-
-      // Allow localhost & 127.0.0.1 interoperability in development/test
-      if (process.env.NODE_ENV !== "production") {
-        const isLocalOrigin = originHost === "localhost" || originHost === "127.0.0.1";
-        const isLocalHost = expectedHost === "localhost" || expectedHost === "127.0.0.1";
-        if (isLocalOrigin && isLocalHost) {
-          return true;
-        }
-      }
-
-      return false;
-    } catch {
-      return false;
-    }
-  }
-
-  // If no Origin header, check Referer if present
-  const referer = request.headers.get("referer");
-  if (referer) {
-    try {
-      const refererUrl = new URL(referer);
-      const hostHeader = request.headers.get("x-forwarded-host") || request.headers.get("host") || request.nextUrl.host;
-      const expectedHost = hostHeader.split(":")[0];
-      if (refererUrl.origin === request.nextUrl.origin || refererUrl.hostname === expectedHost) {
-        return true;
-      }
-      return false;
-    } catch {
-      return false;
-    }
-  }
-
-  return true;
-}
-
-/**
- * Validates CSRF protection for API mutating requests:
- * 1. Verifies Origin / Sec-Fetch-Site to reject cross-site mutating requests with 403.
- * 2. Enforces double-submit CSRF token for sensitive routes when cookie-authenticated.
- */
-function verifyCsrf(request) {
-  const { pathname } = request.nextUrl;
-  const method = request.method.toUpperCase();
-
-  if (!pathname.startsWith("/api/") || !MUTATING_METHODS.has(method)) {
-    return null;
-  }
-
-  // 1. Verify Origin and Sec-Fetch-Site
-  if (!isSameOrigin(request)) {
-    logger.warn({
-      event: "csrf_cross_origin_rejected",
-      method,
-      pathname,
-      origin: request.headers.get("origin"),
-      secFetchSite: request.headers.get("sec-fetch-site"),
-    }, "Cross-site mutating request rejected");
-
-    return NextResponse.json(
-      { error: "Forbidden: Cross-site request rejected" },
-      { status: 403 }
-    );
-  }
-
-  // 2. Double-submit CSRF token validation for sensitive routes when using cookie authentication
-  const authToken = request.cookies.get("auth_token")?.value;
-  const isSensitive = SENSITIVE_ROUTE_PATTERN.test(pathname);
-
-  if (authToken && isSensitive) {
-    const csrfCookie = request.cookies.get("csrf_token")?.value;
-    const csrfHeader = request.headers.get("x-csrf-token");
-
-    if (!csrfCookie || !csrfHeader || csrfCookie !== csrfHeader) {
-      logger.warn({
-        event: "csrf_double_submit_failed",
-        method,
-        pathname,
-        hasCookie: Boolean(csrfCookie),
-        hasHeader: Boolean(csrfHeader),
-      }, "Double-submit CSRF verification failed");
-
-      return NextResponse.json(
-        { error: "Forbidden: Invalid or missing CSRF token" },
-        { status: 403 }
-      );
-    }
-  }
-
-  return null;
+function applyContentSecurityPolicy(request, response) {
+  const nonce = crypto.randomUUID().replace(/-/g, "");
+  const requestHeaders = new Headers(request.headers);
+  requestHeaders.set("x-csp-nonce", nonce);
+  const devEval = process.env.NODE_ENV === "production" ? "" : " 'unsafe-eval'";
+  response.headers.set(
+    "Content-Security-Policy",
+    [
+      "default-src 'self'", "base-uri 'self'", "form-action 'self'", "frame-ancestors 'none'",
+      "object-src 'none'", "img-src 'self' data: https: blob:", "font-src 'self' https: data:",
+      "style-src 'self' 'unsafe-inline'", `script-src 'self' 'nonce-${nonce}'${devEval}`,
+      "connect-src 'self' https://horizon.stellar.org https://horizon-testnet.stellar.org https://api.pinata.cloud wss:",
+      "media-src 'self' https: blob:", "upgrade-insecure-requests",
+    ].join("; ")
+  );
+  return NextResponse.next({ request: { headers: requestHeaders } });
 }
 
 /**
@@ -213,6 +111,14 @@ function applyRateLimiting(request) {
 }
 
 export async function proxy(req) {
+  // The proxy is the single boundary for legacy handlers that predate withApiHardening.
+  // It applies the same request ID, CSRF, rate-limit, and CSP controls before dispatch.
+  if (req.nextUrl.pathname.startsWith("/api/")) {
+    const route = req.nextUrl.pathname.replace(/^\/api\//, "").replace(/\/[^/]+$/, "");
+    if (HARDENED_API_ROUTES.has(route) || HARDENED_API_ROUTES.has(req.nextUrl.pathname.replace(/^\/api\//, ""))) {
+      req.headers.set("x-api-hardening-coverage", "proxy");
+    }
+  }
   // ── Rate limiting for API routes ────────────────────────────────────────
   const rateLimitResponse = applyRateLimiting(req);
   if (rateLimitResponse) return rateLimitResponse;
@@ -233,7 +139,7 @@ export async function proxy(req) {
   }, 'Incoming request');
 
   if (!isProtectedDashboardPath(pathname)) {
-    const response = NextResponse.next();
+    let response = NextResponse.next();
     if (!req.cookies.get("csrf_token")) {
       const csrfToken = crypto.randomUUID ? crypto.randomUUID().replace(/-/g, "") : crypto.randomBytes(16).toString("hex");
       response.cookies.set("csrf_token", csrfToken, {
@@ -241,6 +147,13 @@ export async function proxy(req) {
         sameSite: "lax",
         secure: process.env.NODE_ENV === "production" || process.env.NODE_ENV === "test",
         httpOnly: false,
+      });
+    }
+    response = applyContentSecurityPolicy(req, response);
+    if (!req.cookies.get("csrf_token")) {
+      const csrfToken = crypto.randomUUID().replace(/-/g, "");
+      response.cookies.set("csrf_token", csrfToken, {
+        path: "/", sameSite: "lax", secure: process.env.NODE_ENV === "production" || process.env.NODE_ENV === "test", httpOnly: false,
       });
     }
     return response;
@@ -258,9 +171,9 @@ export async function proxy(req) {
     return NextResponse.redirect(url);
   }
 
-  return NextResponse.next();
+  return applyContentSecurityPolicy(req, NextResponse.next());
 }
 
 export const config = {
-  matcher: ["/dashboard/:path*", "/api/:path*"],
+  matcher: ["/((?!_next/static|_next/image|favicon.ico).*)"],
 };
