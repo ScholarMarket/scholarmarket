@@ -5,8 +5,7 @@ import Image from "next/image";
 import BottomSheet from "@/components/ui/BottomSheet";
 import { FaExclamationTriangle, FaTimes } from "react-icons/fa";
 import { useWallet } from "@/hooks/useWallet";
-import useFocusTrap from "@/hooks/useFocusTrap";
-import CheckoutReceiptModal from "../../../../../components/modals/CheckoutReceiptModal";
+import CheckoutReceiptModal from "@/components/checkout/CheckoutReceiptModal";
 import ConnectWalletModal from "./ConnectWalletModal";
 import TransactionStatusPanel from "@/components/transactions/TransactionStatusPanel";
 import { useCreatePurchase, useStartAccessRequest } from "@/hooks/api/usePurchases";
@@ -230,7 +229,6 @@ export default function BuyNowModal({
     resetCheckout();
     onClose();
   };
-  const checkoutDialogRef = useFocusTrap(isOpen && !isReceiptVisible && !showWallet, handleClose);
 
   const handleDownload = async () => {
     if (!materialId || !address) return;
@@ -389,32 +387,15 @@ export default function BuyNowModal({
 
   return (
     <>
-      <AnimatePresence>
-        {isOpen && !isReceiptVisible ? (
-          <>
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 0.5 }}
-              exit={{ opacity: 0 }}
-              className="fixed inset-0 z-[101] bg-black backdrop-blur-sm"
-              onClick={handleClose}
-            />
-
-            <motion.div
-              initial={{ opacity: 0, scale: 0.92, y: 50 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.92, y: 50 }}
-              className="fixed inset-0 z-[102] flex items-center justify-center p-4"
-            >
-              <div
-                ref={checkoutDialogRef}
-                role="dialog"
-                aria-modal="true"
-                aria-labelledby="checkout-dialog-title"
-                aria-describedby="checkout-dialog-description"
-                tabIndex={-1}
-                className="relative w-full max-w-lg rounded-3xl border border-slate-200 bg-white p-6 shadow-2xl"
-              >
+      <BottomSheet
+        isOpen={isOpen && !isReceiptVisible}
+        onClose={handleClose}
+        title="Complete payment to unlock"
+        ariaLabel="Complete payment to unlock"
+        hideHeader
+        size="lg"
+      >
+              <div className="relative w-full rounded-3xl border border-slate-200 bg-white p-6 shadow-2xl">
                 <button
                   type="button"
                   onClick={handleClose}
