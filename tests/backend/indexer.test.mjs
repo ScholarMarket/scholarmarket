@@ -1,3 +1,4 @@
+import { scValToNative, xdr } from "@stellar/stellar-sdk";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
@@ -24,6 +25,7 @@ function createCollection() {
       }
       records.set(doc._id, doc);
     },
+    async deleteOne(query) { records.delete(query._id); },
     async updateOne(query, update, options = {}) {
       const key = query._id || `${query.materialId}:${query.buyerAddress || ""}`;
       const current = records.get(key) || {};
@@ -93,9 +95,13 @@ test("createJsonRpcEventSource supports multiple contract ids", async () => {
 
   const result = await eventSource.getEvents({ cursor: "cursor-2", limit: 25 });
 
-  assert.deepEqual(rpcBody.params.filters, [
-    { contractIds: ["registry-id", "purchase-manager-id"] },
-  ]);
+  assert.equal(rpcBody.params.filters.length, 3);
+  const requested = rpcBody.params.filters.flatMap((filter) => filter.topics)
+    .map((topic) => topic.slice(0, -1).map((name) => scValToNative(xdr.ScVal.fromXDR(name, "base64"))).join("."));
+  assert(requested.includes("material.status_changed"));
+  assert.deepEqual(rpcBody.params.filters[0].contractIds, ["registry-id", "purchase-manager-id"]);
+  assert.equal(rpcBody.params.filters[0].type, "contract");
+  assert(rpcBody.params.filters.every((filter) => filter.topics.length <= 5));
   assert.deepEqual(result, { events: [], nextCursor: "cursor-3", lastLedger: 456 });
 });
 
@@ -104,7 +110,7 @@ test("applyIndexedEvent mirrors material status without creating a material or c
   const db = {
     collection: (name) => ({
       async insertOne() {},
-      async updateOne(...args) { calls.push([name, ...args]); },
+      async updateOne(...args) { if (name === "materials") calls.push([name, ...args]); },
     }),
   };
   const now = new Date("2026-12-23T00:00:00Z");

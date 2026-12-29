@@ -15,7 +15,7 @@ async function findCartItem(db, id) {
   if (!id.startsWith(BUNDLE_ID_PREFIX)) return findMaterial(id, db);
   const bundle = await loadBundle(db, id.slice(BUNDLE_ID_PREFIX.length));
   if (!bundle || bundle.materials.length === 0) return null;
-  return { price: bundle.effectivePrice, currency: bundle.bundle.currency };
+  return { price: bundle.effectivePrice, currency: bundle.bundle.currency || bundle.bundle.asset };
 }
 
 /**

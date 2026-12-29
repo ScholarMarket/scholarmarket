@@ -192,7 +192,7 @@ Published exactly once per real status change, whichever function caused it. Cal
 `status_updated` was removed in #404. Older deployments published it together with `status_changed` for `set_material_status` calls only, so indexers should follow `status_changed` alone, including when replaying old ledgers.
 
 ### MaterialDelistedEvent
-Published by `delist`, before the status event, unless the material is already Archived.
+Published by every `delist` call, after the status event if the status changed.
 
 **Topics**: `["material", "delisted", material_id, actor]`
 

@@ -452,7 +452,7 @@
                       "symbol": "paused"
                     },
                     "val": {
-                      "bool": true
+                      "bool": false
                     }
                   },
                   {
@@ -558,7 +558,7 @@
                       "symbol": "status"
                     },
                     "val": {
-                      "u32": 1
+                      "u32": 0
                     }
                   },
                   {
@@ -826,10 +826,10 @@
             "data": {
               "vec": [
                 {
-                  "bool": true
+                  "bool": false
                 },
                 {
-                  "u32": 1
+                  "u32": 0
                 }
               ]
             }

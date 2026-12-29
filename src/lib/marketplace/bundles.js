@@ -16,7 +16,8 @@ function isPublishableMaterial(material) {
 
 /**
  * Load a bundle with its publishable materials and the price it sells for: its
- * own price, or the sum of its materials when it doesn't set one.
+ * own price, or the sum of its materials when it doesn't set one. Archived
+ * bundles are off sale, so they load as null.
  *
  * @param {import("mongodb").Db} db
  * @param {string} id
@@ -25,7 +26,7 @@ function isPublishableMaterial(material) {
 export async function loadBundle(db, id) {
   const bundleObjectId = parseObjectId(id);
   const bundle = await db.collection("bundles").findOne({ _id: bundleObjectId ?? id });
-  if (!bundle) return null;
+  if (!bundle || bundle.status === "archived") return null;
 
   const materialObjectIds = (bundle.materialIds || [])
     .map((value) => parseObjectId(value))

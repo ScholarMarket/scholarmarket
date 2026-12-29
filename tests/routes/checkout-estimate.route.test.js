@@ -22,7 +22,10 @@ function createDb({ materials = [], promos = [], bundles = [] }) {
     bundles: byId(bundles),
     promo_codes: { findOne: async ({ code }) => promos.find((promo) => promo.code === code) ?? null },
     discount_codes: { findOne: async () => null },
-    checkout_intents: { insertOne: async (doc) => { intents.push(doc); return { insertedId: `i${intents.length}` }; } },
+    checkout_intents: {
+      insertOne: async (doc) => { intents.push(doc); return { insertedId: `i${intents.length}` }; },
+      updateOne: async () => ({}),
+    },
   };
   return { collection: (name) => collections[name] };
 }

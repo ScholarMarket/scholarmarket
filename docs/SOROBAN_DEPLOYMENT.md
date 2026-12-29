@@ -318,7 +318,7 @@ Emitted exactly once per real status change, and never for a no-op call.
 `status_updated` was removed in #404. Older deployments published it together with `status_changed` for `set_material_status` calls only, so indexers should follow `status_changed` alone, including when replaying old ledgers.
 
 ### MaterialDelistedEvent
-Emitted by `delist` in addition to the status event.
+Emitted by every `delist` call, after the status event if the status changed.
 - Topics: `["material", "delisted", material_id, actor]`
 - Data: `[reason_code]`
 

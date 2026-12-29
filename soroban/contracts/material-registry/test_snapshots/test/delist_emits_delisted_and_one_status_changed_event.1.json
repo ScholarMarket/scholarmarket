@@ -547,7 +547,7 @@
                 "symbol": "material"
               },
               {
-                "symbol": "delisted"
+                "symbol": "status_changed"
               },
               {
                 "bytes": "f258f52ef1fdcadc3bca37cb395dfa5a70f8ab04448f20d3a93149c94267ddb9"
@@ -559,7 +559,10 @@
             "data": {
               "vec": [
                 {
-                  "u32": 7
+                  "bool": true
+                },
+                {
+                  "u32": 2
                 }
               ]
             }
@@ -580,7 +583,7 @@
                 "symbol": "material"
               },
               {
-                "symbol": "status_changed"
+                "symbol": "delisted"
               },
               {
                 "bytes": "f258f52ef1fdcadc3bca37cb395dfa5a70f8ab04448f20d3a93149c94267ddb9"
@@ -592,10 +595,7 @@
             "data": {
               "vec": [
                 {
-                  "bool": true
-                },
-                {
-                  "u32": 2
+                  "u32": 7
                 }
               ]
             }

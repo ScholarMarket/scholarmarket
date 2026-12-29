@@ -9,7 +9,7 @@ export function toBundleCartItem(bundle) {
     _id: `${BUNDLE_ID_PREFIX}${bundle.id}`,
     title: bundle.name || bundle.title,
     price: bundle.price ?? bundle.total,
-    currency: bundle.currency || DEFAULT_CART_ASSET,
+    currency: bundle.currency || bundle.asset || DEFAULT_CART_ASSET,
     isBundle: true,
   };
 }

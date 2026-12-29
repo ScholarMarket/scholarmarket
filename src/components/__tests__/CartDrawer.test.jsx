@@ -105,11 +105,19 @@ describe('CartDrawer', () => {
     await waitFor(() => expect(button).toBeEnabled());
   });
 
-  it('asks a disconnected buyer to connect a wallet', async () => {
+  it('opens as a labelled dialog, closes on Escape and restores page scrolling', async () => {
+    renderOpenCart();
+    expect(await screen.findByRole('dialog', { name: 'Your Learning Drawer' })).toBeInTheDocument();
+    expect(document.body.style.overflow).toBe('hidden');
+    await userEvent.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(document.body.style.overflow).not.toBe('hidden');
+  });
+
+  it('asks a disconnected buyer to connect a wallet before anything else', async () => {
     wallet.isConnected = false;
     renderOpenCart([ITEMS[1]]);
-    await userEvent.type(await screen.findByLabelText('DELIVERY EMAIL ADDRESS'), 'a@b.co');
-    await userEvent.click(screen.getByRole('button', { name: /connect wallet/i }));
+    await userEvent.click(await screen.findByRole('button', { name: /connect wallet/i }));
     expect(wallet.connect).toHaveBeenCalledTimes(1);
   });
 
@@ -122,8 +130,9 @@ describe('CartDrawer', () => {
   });
 
   it('has no accessibility violations with items', async () => {
-    const { container } = renderOpenCart(ITEMS);
+    renderOpenCart(ITEMS);
     await screen.findByRole('region', { name: 'USDC totals' });
-    expect(await axe(container)).toHaveNoViolations();
+    // The sheet renders in a portal, outside the test container.
+    expect(await axe(screen.getByRole('dialog'))).toHaveNoViolations();
   });
 });
