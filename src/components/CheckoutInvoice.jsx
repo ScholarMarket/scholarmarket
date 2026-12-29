@@ -1,17 +1,21 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import { validateCheckoutBalance } from '@/lib/stellar/checkoutService';
+import { validateCheckoutBalance } from '@/lib/stellar/checkoutBalance';
 import PromoInput from '@/components/PromoInput';
+import { applyDiscountBps, displayAmount, formatStroops, percentToBps, toStroops } from '@/lib/checkout/amounts';
 
 /**
- * CheckoutInvoice — displays a breakdown of cart totals with optional promo discount,
- * and validates the user's Stellar balance before allowing checkout.
+ * CheckoutInvoice — displays the server's cart totals, one group per asset, and
+ * validates the user's Stellar balance before allowing checkout.
+ *
+ * Discounts and tax arrive already applied in `totals` (see useCart). Amounts in
+ * different assets are never added up, and the network fee, always paid in XLM,
+ * is listed on its own.
  */
 export default function CheckoutInvoice({
   walletAddress,
-  subtotal,
-  estimatedFees,
+  totals,
   promoCode,
   onPromoApply,
   onPromoRemove,
@@ -30,22 +34,25 @@ export default function CheckoutInvoice({
   const [voucher, setVoucher] = useState(null);
 
   // Calculate pricing based on promos
-  const discountPercent = promoCode?.discountPercent || 0;
-  const discountAmount = subtotal * (discountPercent / 100);
-  const discountedSubtotal = Math.max(0, subtotal - discountAmount);
+  const isReady = totals.status === 'ready';
   const subsidyPercent = voucher?.subsidyPercent || 0;
-  const institutionalSubsidy = discountedSubtotal * (subsidyPercent / 100);
-  const subsidizedSubtotal = Math.max(0, discountedSubtotal - institutionalSubsidy);
   const fullScholarship = subsidyPercent >= 100;
-  const grandTotal = fullScholarship ? 0 : subsidizedSubtotal + estimatedFees;
-
-  const discountedCreatorSplit = discountedSubtotal * 0.9;
-  const discountedPlatformSplit = discountedSubtotal * 0.1;
+  const lines = totals.byAsset.map((line) => {
+    const { discountStroops, finalStroops } = applyDiscountBps(
+      toStroops(line.total),
+      percentToBps(subsidyPercent),
+    );
+    return { ...line, subsidy: formatStroops(discountStroops), due: formatStroops(finalStroops) };
+  });
+  const hasDiscount = lines.some((line) => Number(line.discount) > 0);
+  const networkFee = Number(totals.networkFee?.amount ?? 0);
+  // The wallet check covers XLM only: the XLM items plus the network fee.
+  const xlmDue = Number(lines.find((line) => line.asset === 'XLM')?.due ?? 0);
 
   // Validate balance whenever pricing or wallet changes
   useEffect(() => {
     async function checkBalance() {
-      if (!walletAddress || fullScholarship) {
+      if (!walletAddress || !isReady || fullScholarship) {
         setLoading(false);
         return;
       }
@@ -53,8 +60,8 @@ export default function CheckoutInvoice({
       try {
         const status = await validateCheckoutBalance({ 
           walletAddress, 
-          totalPrice: discountedSubtotal, 
-          estimatedGas: estimatedFees 
+          totalPrice: xlmDue, 
+          estimatedGas: networkFee 
         });
         setBalanceStatus(status);
       } catch (err) {
@@ -64,10 +71,10 @@ export default function CheckoutInvoice({
       }
     }
     checkBalance();
-  }, [walletAddress, discountedSubtotal, estimatedFees, fullScholarship]);
+  }, [walletAddress, isReady, xlmDue, networkFee, fullScholarship]);
 
   const canCheckout = fullScholarship || balanceStatus?.hasEnough;
-  const isButtonDisabled = disabled || !canCheckout || loading;
+  const isButtonDisabled = disabled || !isReady || !canCheckout || loading;
 
   async function validateVoucher() {
     if (!voucherCode.trim()) return;
@@ -113,48 +120,15 @@ export default function CheckoutInvoice({
         }
       `}</style>
       <div className="checkout-invoice flex flex-col gap-2.5 text-xs text-slate-600 dark:text-slate-300 font-semibold border-b border-slate-200/60 dark:border-slate-800 pb-4">
-      {/* Subtotal */}
-      <div className="flex justify-between">
-        <span className="text-slate-400">Notes Subtotal</span>
-        <span className="font-bold text-slate-800 dark:text-slate-100">
-          {subtotal.toFixed(2)} XLM
-        </span>
-      </div>
-
-      {/* Discount line (only when promo applied) */}
-      {discountAmount > 0 && (
-        <div className="flex justify-between text-emerald-600 dark:text-emerald-400">
-          <span className="flex items-center gap-1">
-            <span className="text-[9px] bg-emerald-100 dark:bg-emerald-900/40 px-1.5 py-0.5 rounded font-bold uppercase">
-              {promoCode.code}
-            </span>
-            Discount ({discountPercent}%)
-          </span>
-          <span className="font-bold">
-            -{discountAmount.toFixed(2)} XLM
-          </span>
+      {totals.status === 'loading' && (
+        <p role="status" className="text-slate-400">Calculating totals…</p>
+      )}
+      {totals.status === 'error' && (
+        <div role="alert" className="flex justify-between text-red-600 dark:text-red-400">
+          <span>Totals could not be loaded.</span>
+          <button type="button" className="underline font-bold" onClick={totals.retry}>Try again</button>
         </div>
       )}
-
-      {/* Network fee */}
-      <div className="flex justify-between">
-        <span className="text-slate-400">Est. Stellar Network Fee</span>
-        <span className="font-bold text-slate-800 dark:text-slate-100">
-          +{estimatedFees.toFixed(2)} XLM
-        </span>
-      </div>
-
-      {/* Creator / Platform splits */}
-      <div className="mt-1 flex flex-col gap-1 bg-blue-500/5 dark:bg-blue-500/10 px-3 py-2.5 rounded-lg border border-blue-200/20">
-        <div className="flex justify-between text-[11px] text-blue-600 dark:text-blue-400 font-bold">
-          <span>90% Creator Revenue Split</span>
-          <span>{discountedCreatorSplit.toFixed(2)} XLM</span>
-        </div>
-        <div className="flex justify-between text-[11px] text-slate-500 dark:text-slate-400">
-          <span>10% Platform Protocol Split</span>
-          <span>{discountedPlatformSplit.toFixed(2)} XLM</span>
-        </div>
-      </div>
 
       {/* Promo code input */}
       <div className="mt-1">
@@ -212,37 +186,63 @@ export default function CheckoutInvoice({
         )}
       </div>
 
-      {voucher && (
-        <div className="mt-1 flex flex-col gap-1">
-          <div className="flex justify-between">
-            <span>Institutional Subsidy ({subsidyPercent}%)</span>
-            <span>-{institutionalSubsidy.toFixed(3)} XLM</span>
-          </div>
-          {fullScholarship && (
-            <div className="flex justify-between font-bold text-emerald-600">
-              <span>Final Stellar/XLM due</span>
-              <span>0.000 XLM</span>
-            </div>
-          )}
-        </div>
+      {isReady && promoCode && !hasDiscount && (
+        <p role="status" className="text-amber-700 dark:text-amber-400">
+          {promoCode.code} doesn&apos;t apply to the items in your cart.
+        </p>
       )}
 
-      {/* Grand total */}
-      <div className="flex justify-between items-baseline mt-1 pt-2 border-t border-slate-200/40 dark:border-slate-800/60">
-        <span className="text-sm font-bold text-slate-800 dark:text-slate-100">
-          Consolidated Total
-        </span>
-        <div className="flex flex-col items-end">
-          {discountAmount > 0 && (
-            <span className="text-[10px] text-slate-400 line-through">
-              {subtotal.toFixed(3)} XLM
+      {/* One group per asset */}
+      {isReady && lines.map((line) => (
+        <section
+          key={line.asset}
+          aria-label={`${line.asset} totals`}
+          className="flex flex-col gap-1.5 mt-1 pt-2 border-t border-slate-200/40 dark:border-slate-800/60"
+        >
+          <div className="flex justify-between">
+            <span className="text-slate-500 dark:text-slate-400">Subtotal</span>
+            <span className="font-bold text-slate-800 dark:text-slate-100">
+              {displayAmount(line.subtotal)} {line.asset}
             </span>
+          </div>
+          {Number(line.discount) > 0 && (
+            <div className="flex justify-between text-emerald-700 dark:text-emerald-400">
+              <span>Discount{promoCode ? ` (${promoCode.code})` : ''}</span>
+              <span className="font-bold">-{displayAmount(line.discount)} {line.asset}</span>
+            </div>
           )}
-          <span className="text-lg font-extrabold text-blue-600 dark:text-blue-400">
-            {grandTotal.toFixed(3)} XLM
+          <div className="flex justify-between">
+            <span className="text-slate-500 dark:text-slate-400">Tax</span>
+            <span className="font-bold text-slate-800 dark:text-slate-100">
+              +{displayAmount(line.tax)} {line.asset}
+            </span>
+          </div>
+          {voucher && (
+            <div className="flex justify-between">
+              <span>Institutional Subsidy ({subsidyPercent}%)</span>
+              <span>-{displayAmount(line.subsidy)} {line.asset}</span>
+            </div>
+          )}
+          <div className="flex justify-between items-baseline">
+            <span className="text-sm font-bold text-slate-800 dark:text-slate-100">
+              Total in {line.asset}
+            </span>
+            <span className="text-lg font-extrabold text-blue-600 dark:text-blue-400">
+              {displayAmount(line.due)} {line.asset}
+            </span>
+          </div>
+        </section>
+      ))}
+
+      {/* Network fee: always XLM, never part of an asset total */}
+      {isReady && totals.networkFee && !fullScholarship && (
+        <div className="flex justify-between pt-2 border-t border-slate-200/40 dark:border-slate-800/60">
+          <span className="text-slate-500 dark:text-slate-400">Est. network fee, paid separately</span>
+          <span className="font-bold text-slate-800 dark:text-slate-100">
+            {displayAmount(totals.networkFee.amount)} {totals.networkFee.asset}
           </span>
         </div>
-      </div>
+      )}
 
       {/* Insufficient Balance Warning */}
       {!loading && balanceStatus && !canCheckout && (

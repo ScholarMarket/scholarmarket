@@ -1,38 +1,31 @@
 'use client';
 
 import BottomSheet from '@/components/ui/BottomSheet';
-import { useState, useCallback } from 'react';
+import { useState } from 'react';
 import { motion } from 'framer-motion';
 import { FaTimes, FaShoppingCart, FaTrash, FaMailBulk } from 'react-icons/fa';
 import Image from 'next/image';
 import { useCart } from '@/hooks/useCart';
 import { useWallet } from '@/hooks/useWallet';
-import useFocusTrap from '@/hooks/useFocusTrap';
 import CheckoutInvoice from '@/components/CheckoutInvoice';
+import { DEFAULT_CART_ASSET } from '@/lib/cart/constants';
 
 export default function CartDrawer() {
   const {
     cartItems,
+    pendingCount,
     isCartOpen,
     setIsCartOpen,
     removeFromCart,
     totals,
+    promoCode,
+    setPromoCode,
     checkout,
   } = useCart();
 
   const { isConnected, connect } = useWallet();
-  const drawerRef = useFocusTrap(isCartOpen, () => setIsCartOpen(false));
   const [email, setEmail] = useState('');
   const [isCheckingOut, setIsCheckingOut] = useState(false);
-  const [promoCode, setPromoCode] = useState(null);
-
-  const handlePromoApply = useCallback((promoData) => {
-    setPromoCode(promoData);
-  }, []);
-
-  const handlePromoRemove = useCallback(() => {
-    setPromoCode(null);
-  }, []);
 
   const handleCheckoutClick = async () => {
     if (!isConnected) {
@@ -45,32 +38,7 @@ export default function CartDrawer() {
   };
 
   return (
-    <AnimatePresence>
-      {isCartOpen && (
-        <>
-          {/* Overlay backdrop */}
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 0.5 }}
-            exit={{ opacity: 0 }}
-            onClick={() => setIsCartOpen(false)}
-            className="fixed inset-0 bg-slate-950 backdrop-blur-xs z-50 pointer-events-auto"
-          />
-
-          {/* Slide-out Drawer Panel */}
-          <motion.div
-            ref={drawerRef}
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="cart-drawer-title"
-            aria-describedby="cart-drawer-description"
-            tabIndex={-1}
-            initial={{ x: '100%' }}
-            animate={{ x: 0 }}
-            exit={{ x: '100%' }}
-            transition={{ type: 'spring', damping: 25, stiffness: 220 }}
-            className="fixed right-0 top-0 bottom-0 w-full max-w-md bg-white dark:bg-slate-900 border-l border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col z-50 pointer-events-auto"
-          >
+    <BottomSheet isOpen={isCartOpen} onClose={() => setIsCartOpen(false)} title="Your Learning Drawer" desktopDrawer hideHeader>
             {/* Header */}
             <div className="px-6 py-5 border-b border-slate-100 dark:border-slate-800 flex justify-between items-center bg-slate-50 dark:bg-slate-900/50">
               <div className="flex items-center gap-2.5">
@@ -83,10 +51,10 @@ export default function CartDrawer() {
                   )}
                 </div>
                 <div>
-                  <h3 id="cart-drawer-title" className="text-base font-bold text-slate-800 dark:text-slate-100">
+                  <h3 className="text-base font-bold text-slate-800 dark:text-slate-100">
                     Your Learning Drawer
                   </h3>
-                  <p id="cart-drawer-description" className="text-xs text-slate-600 dark:text-slate-300">
+                  <p className="text-xs text-slate-600 dark:text-slate-300">
                     Compile selections for a single transaction
                   </p>
                 </div>
@@ -102,7 +70,12 @@ export default function CartDrawer() {
 
             {/* Cart Items List */}
             <div className="flex-1 overflow-y-auto px-6 py-4 flex flex-col gap-4">
-              {cartItems.length === 0 ? (
+              {pendingCount > 0 && (
+                <p role="status" className="text-xs text-slate-500 dark:text-slate-400">
+                  Restoring {pendingCount} saved {pendingCount === 1 ? 'item' : 'items'}…
+                </p>
+              )}
+              {cartItems.length === 0 && pendingCount > 0 ? null : cartItems.length === 0 ? (
                 <div className="flex-1 flex flex-col items-center justify-center text-center py-12">
                   <div className="w-16 h-16 bg-slate-100 dark:bg-slate-800 rounded-full flex items-center justify-center mb-4">
                     <FaShoppingCart className="text-slate-400 w-6 h-6" />
@@ -155,7 +128,7 @@ export default function CartDrawer() {
                       {/* Price & Delete */}
                       <div className="flex flex-col items-end gap-1.5 shrink-0">
                         <span className="text-xs font-extrabold text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-950/40 px-2 py-0.5 rounded border border-blue-100/50 dark:border-blue-950">
-                          {item.price} XLM
+                          {item.price} {item.currency || DEFAULT_CART_ASSET}
                         </span>
                         <button
                           onClick={() => removeFromCart(itemId)}
@@ -176,13 +149,10 @@ export default function CartDrawer() {
               <div className="border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/50 p-6 flex flex-col gap-4">
                 {/* Checkout Invoice with Promo Support */}
                 <CheckoutInvoice
-                  subtotal={totals.subtotal}
-                  estimatedFees={totals.estimatedFees}
-                  creatorSplit={totals.creatorSplit}
-                  platformSplit={totals.platformSplit}
+                  totals={totals}
                   promoCode={promoCode}
-                  onPromoApply={handlePromoApply}
-                  onPromoRemove={handlePromoRemove}
+                  onPromoApply={setPromoCode}
+                  onPromoRemove={() => setPromoCode(null)}
                   disabled={isCheckingOut}
                 />
 
@@ -209,7 +179,7 @@ export default function CartDrawer() {
                 {/* Checkout/Wallet Action Button */}
                 <button
                   onClick={handleCheckoutClick}
-                  disabled={isCheckingOut || (isConnected && (!email || !email.includes('@')))}
+                  disabled={isCheckingOut || (isConnected && (!email || !email.includes('@') || totals.status !== 'ready'))}
                   className="w-full bg-blue-600 hover:bg-blue-700 active:scale-[0.98] disabled:opacity-50 text-white font-bold text-xs py-3 rounded-xl shadow-lg shadow-blue-500/25 transition-all flex items-center justify-center gap-2"
                 >
                   {isCheckingOut ? (

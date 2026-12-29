@@ -15,6 +15,12 @@ export const purchaseService = {
     });
   },
 
+  estimateCart: async (materialIds, discountCode, options = {}) => {
+    const params = new URLSearchParams({ materialIds: materialIds.join(',') });
+    if (discountCode) params.set('discountCode', discountCode);
+    return apiClient(`/api/checkout/estimate?${params.toString()}`, options);
+  },
+
   createPurchase: async (purchaseData, options = {}) => {
     return apiClient('/api/purchase', {
       body: purchaseData,

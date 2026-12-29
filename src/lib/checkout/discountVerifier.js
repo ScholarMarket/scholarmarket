@@ -25,6 +25,9 @@ try {
  * Look up a material for checkout pricing. Reads MongoDB only: checkout prices
  * must never come from bundled demo data, so a material that is not in the
  * database is reported as not found (null) and database errors propagate.
+ *
+ * `currency` is included when the listing sets one, and `unavailable: true`
+ * when the listing was deleted or is not public.
  */
 export async function findMaterial(materialId, db = null) {
   if (!materialId) return null;
@@ -51,6 +54,8 @@ export async function findMaterial(materialId, db = null) {
     price: doc.price,
     userAddress: doc.userAddress || doc.authorAddress || null,
     creatorAddress: doc.userAddress || doc.authorAddress || null,
+    ...(doc.currency ? { currency: doc.currency } : {}),
+    ...(doc.deletedAt || (doc.visibility && doc.visibility !== 'public') ? { unavailable: true } : {}),
   };
 }
 

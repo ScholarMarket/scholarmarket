@@ -1,6 +1,6 @@
 import { COLLECTIONS } from "../backend/schemaContracts.js";
 import { nativeToScVal } from "@stellar/stellar-sdk";
-import { parseContractEvent } from "./eventParser.js";
+import { BUYERLESS_EVENTS, parseContractEvent } from "./eventParser.js";
 import { revokeEntitlementForRefund } from "../entitlement.js";
 import { logger } from "../logger.js";
 
@@ -21,7 +21,7 @@ export function eventId(event) {
 
 export async function applyIndexedEvent(db, event, { now = new Date(), enqueue = defaultEnqueue } = {}) {
   if (!event || typeof event.materialId !== "string" || !event.materialId) throw new Error("Indexed event is missing materialId");
-  if (event.type !== "material.registered" && !event.buyerAddress) throw new Error("Indexed event is missing buyerAddress");
+  if (!BUYERLESS_EVENTS.has(event.type) && !event.buyerAddress) throw new Error("Indexed event is missing buyerAddress");
   const id = eventId(event);
   if (!id) {
     throw new Error("Indexed event is missing a stable id");
@@ -64,6 +64,26 @@ export async function applyIndexedEvent(db, event, { now = new Date(), enqueue =
         },
       },
       { upsert: true }
+    );
+  }
+
+  if (event.type === "material.status_changed") {
+    // Mirrors chain state only. `visibility` belongs to off-chain moderation
+    // and is left alone. A replayed older event never overwrites a newer one.
+    const ledger = event.ledger ?? 0;
+    await db.collection(COLLECTIONS.materials).updateOne(
+      {
+        materialId: event.materialId,
+        $or: [{ chainStatusLedger: { $exists: false } }, { chainStatusLedger: { $lte: ledger } }],
+      },
+      {
+        $set: {
+          chainStatus: event.status,
+          chainPaused: event.paused,
+          chainStatusLedger: ledger,
+          updatedAt: now,
+        },
+      }
     );
   }
 
@@ -362,8 +382,11 @@ export async function runIndexerBatch({ db, eventSource, source = "stellar", lim
 export function createJsonRpcEventSource({ rpcUrl, contractId, fetchImpl = fetch, startLedger = Number(process.env.INDEXER_START_LEDGER) || undefined }) {
   const contractIds = (Array.isArray(contractId) ? contractId : [contractId]).filter(Boolean);
   if (!contractIds.length) throw new Error("At least one indexer contract ID is required");
-  const topicNames = [["purchase", "completed"], ["purchase", "refunded"], ["material", "registered"], ["material", "purchased"], ["license", "granted"], ["seat", "assigned"], ["entitlement", "revoked"], ["MaterialRegistered"], ["MaterialPurchased"], ["LicenseGranted"]];
+  const topicNames = [["purchase", "completed"], ["purchase", "refunded"], ["material", "registered"], ["material", "status_changed"], ["material", "purchased"], ["license", "granted"], ["seat", "assigned"], ["entitlement", "revoked"], ["MaterialRegistered"], ["MaterialPurchased"], ["LicenseGranted"]];
   const topics = topicNames.map((names) => [...names.map((name) => nativeToScVal(name, { type: "symbol" }).toXDR("base64")), "**"]);
+  // Soroban RPC accepts at most five topics per filter, and five filters.
+  const topicGroups = [];
+  for (let i = 0; i < topics.length; i += 5) topicGroups.push(topics.slice(i, i + 5));
   async function rpc(method, params) {
     const response = await fetchImpl(rpcUrl, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }), signal: AbortSignal.timeout(10000) });
     if (response.ok === false) throw new Error(`Stellar RPC HTTP ${response.status}`);
@@ -373,7 +396,7 @@ export function createJsonRpcEventSource({ rpcUrl, contractId, fetchImpl = fetch
   }
   return {
     async getEvents({ cursor, limit = 100, startLedger: savedLedger }) {
-      const params = { filters: [topics.slice(0, 5), topics.slice(5)].map((group) => ({ type: "contract", contractIds, topics: group })), pagination: { limit } };
+      const params = { filters: topicGroups.map((group) => ({ type: "contract", contractIds, topics: group })), pagination: { limit } };
       if (cursor) params.pagination.cursor = cursor;
       else params.startLedger = savedLedger || startLedger || (await rpc("getLatestLedger", {})).sequence;
       const result = await rpc("getEvents", params);

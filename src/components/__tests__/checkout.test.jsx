@@ -47,9 +47,9 @@ const STELLAR_ADDR_A = "GBBD47IF6LWK7P7MDEVSCWRZDPOVPOFWLYERWFBN4JSE3OUQTISLV5EX
 const STELLAR_ADDR_B = "GA5ZSEJYB37JDD5G3LYVYF77RD7QFGHSXPJNKXJFUMIVYQ33HE6IGM4Y";
 
 // ── Mock validateCheckoutBalance ─────────────────────────────────────────────
-// CheckoutInvoice imports this from @/lib/stellar/checkoutService; we mock the
+// CheckoutInvoice imports this from @/lib/stellar/checkoutBalance; we mock the
 // whole module so the component never touches Horizon.
-vi.mock("@/lib/stellar/checkoutService", () => ({
+vi.mock("@/lib/stellar/checkoutBalance", () => ({
   validateCheckoutBalance: vi.fn().mockResolvedValue({
     hasEnough: true,
     balance: 100,
@@ -58,7 +58,7 @@ vi.mock("@/lib/stellar/checkoutService", () => ({
   }),
 }));
 
-import { validateCheckoutBalance } from "@/lib/stellar/checkoutService";
+import { validateCheckoutBalance } from "@/lib/stellar/checkoutBalance";
 
 // ═════════════════════════════════════════════════════════════════════════════
 // PromoInput
@@ -231,11 +231,19 @@ describe("PromoInput", () => {
 // CheckoutInvoice
 // ═════════════════════════════════════════════════════════════════════════════
 
+const line = (asset, subtotal, discount, tax, total) => ({ asset, subtotal, discount, tax, total });
+const totalsFor = (byAsset, overrides = {}) => ({
+  status: "ready",
+  byAsset,
+  networkFee: { asset: "XLM", amount: "0.0000200" },
+  retry: vi.fn(),
+  ...overrides,
+});
+
 describe("CheckoutInvoice", () => {
   const defaultProps = {
     walletAddress: STELLAR_ADDR_A,
-    subtotal: 10,
-    estimatedFees: 0.05,
+    totals: totalsFor([line("XLM", "10.0000000", "0.0000000", "1.9000000", "11.9000000")]),
     promoCode: null,
     onPromoApply: vi.fn(),
     onPromoRemove: vi.fn(),
@@ -243,62 +251,70 @@ describe("CheckoutInvoice", () => {
   };
 
   describe("line items", () => {
-    it("shows the subtotal formatted to 2 decimal places", async () => {
+    it("shows the server's subtotal, tax and total", () => {
       render(<CheckoutInvoice {...defaultProps} />);
-      expect(await screen.findByText(/10\.00 XLM/)).toBeInTheDocument();
+      expect(screen.getByText("10.00 XLM")).toBeInTheDocument();
+      expect(screen.getByText("+1.90 XLM")).toBeInTheDocument();
+      expect(screen.getByText("11.90 XLM")).toBeInTheDocument();
     });
 
-    it("shows the estimated network fee", async () => {
+    it("shows the network fee on its own, outside the total", () => {
       render(<CheckoutInvoice {...defaultProps} />);
-      expect(await screen.findByText(/\+0\.05 XLM/)).toBeInTheDocument();
+      expect(screen.getByText("0.00002 XLM")).toBeInTheDocument();
+      expect(within(screen.getByRole("region", { name: "XLM totals" })).queryByText(/0\.00002/)).toBeNull();
     });
 
-    it("shows the grand total (subtotal + fees) formatted to 3 decimal places", async () => {
-      render(<CheckoutInvoice {...defaultProps} />);
-      // 10 + 0.05 = 10.050
-      expect(await screen.findByText(/10\.050 XLM/)).toBeInTheDocument();
+    it("keeps assets apart in a mixed cart", () => {
+      render(<CheckoutInvoice {...defaultProps} totals={totalsFor([
+        line("USDC", "10.0000000", "0.0000000", "0.0000000", "10.0000000"),
+        line("XLM", "5.0000000", "0.0000000", "0.0000000", "5.0000000"),
+      ])} />);
+      expect(within(screen.getByRole("region", { name: "USDC totals" })).getAllByText("10.00 USDC")).toHaveLength(2);
+      expect(within(screen.getByRole("region", { name: "XLM totals" })).getAllByText("5.00 XLM")).toHaveLength(2);
+      expect(screen.queryByText(/15\./)).toBeNull();
     });
 
-    it("shows the 90% creator split", async () => {
+    it("no longer shows a hard-coded revenue split", () => {
       render(<CheckoutInvoice {...defaultProps} />);
-      // 10 * 0.9 = 9.00
-      expect(await screen.findByText(/9\.00 XLM/)).toBeInTheDocument();
+      expect(screen.queryByText(/90%|10%|split/i)).toBeNull();
+    });
+  });
+
+  describe("estimate states", () => {
+    it("shows no amounts while loading", () => {
+      render(<CheckoutInvoice {...defaultProps} totals={totalsFor([], { status: "loading", networkFee: null })} />);
+      expect(screen.getByText(/Calculating totals/)).toBeInTheDocument();
+      expect(screen.queryByText(/\d XLM/)).toBeNull();
     });
 
-    it("shows the 10% platform split", async () => {
-      render(<CheckoutInvoice {...defaultProps} />);
-      // 10 * 0.1 = 1.00
-      expect(await screen.findByText(/1\.00 XLM/)).toBeInTheDocument();
+    it("offers a retry when the estimate failed", async () => {
+      const totals = totalsFor([], { status: "error", networkFee: null });
+      render(<CheckoutInvoice {...defaultProps} totals={totals} />);
+      await userEvent.click(screen.getByRole("button", { name: /try again/i }));
+      expect(totals.retry).toHaveBeenCalledTimes(1);
     });
   });
 
   describe("promo/discount line", () => {
-    it("hides the discount line when no promo is applied", async () => {
-      render(<CheckoutInvoice {...defaultProps} promoCode={null} />);
-      await screen.findByText(/10\.050 XLM/);
-      // No negative XLM line should appear.
-      expect(screen.queryByText(/-\d+\.\d+ XLM/)).toBeNull();
+    const promo = { code: "SAVE10", discountPercent: 10 };
+
+    it("hides the discount line when no promo is applied", () => {
+      render(<CheckoutInvoice {...defaultProps} />);
+      expect(screen.queryByText(/^-\d/)).toBeNull();
     });
 
-    it("shows the discount line and updated total when a promo is applied", async () => {
-      const promo = { code: "SAVE10", discountPercent: 10 };
-      render(<CheckoutInvoice {...defaultProps} promoCode={promo} />);
-      // Discount = 10 * 0.10 = 1.00; discounted subtotal = 9.00; total = 9.05
-      expect(await screen.findByText(/-1\.00 XLM/)).toBeInTheDocument();
-      expect(screen.getByText(/9\.050 XLM/)).toBeInTheDocument();
+    it("shows the discount the server applied", () => {
+      render(<CheckoutInvoice {...defaultProps} promoCode={promo} totals={totalsFor([
+        line("XLM", "10.0000000", "1.0000000", "0.0000000", "9.0000000"),
+      ])} />);
+      expect(screen.getByText("Discount (SAVE10)")).toBeInTheDocument();
+      expect(screen.getByText("-1.00 XLM")).toBeInTheDocument();
+      expect(screen.getByText("9.00 XLM")).toBeInTheDocument();
     });
 
-    it("shows the strikethrough original total when a promo is applied", async () => {
-      const promo = { code: "SAVE10", discountPercent: 10 };
+    it("says so when the server didn't apply the code", () => {
       render(<CheckoutInvoice {...defaultProps} promoCode={promo} />);
-      // Original: 10.000 XLM crossed out.
-      expect(await screen.findByText(/10\.000 XLM/)).toBeInTheDocument();
-    });
-
-    it("shows the promo code label in the discount line", async () => {
-      const promo = { code: "SAVE10", discountPercent: 10 };
-      render(<CheckoutInvoice {...defaultProps} promoCode={promo} />);
-      expect(await screen.findByText("SAVE10")).toBeInTheDocument();
+      expect(screen.getByText(/SAVE10 doesn't apply/)).toBeInTheDocument();
     });
   });
 
@@ -306,6 +322,17 @@ describe("CheckoutInvoice", () => {
     it("renders 'Initiate Checkout' when the balance is sufficient", async () => {
       render(<CheckoutInvoice {...defaultProps} />);
       expect(await screen.findByRole("button", { name: /Initiate Checkout/i })).not.toBeDisabled();
+    });
+
+    it("checks the wallet against XLM items plus the fee, not other assets", async () => {
+      validateCheckoutBalance.mockClear();
+      render(<CheckoutInvoice {...defaultProps} totals={totalsFor([
+        line("USDC", "10.0000000", "0.0000000", "0.0000000", "10.0000000"),
+        line("XLM", "5.0000000", "0.0000000", "0.0000000", "5.0000000"),
+      ])} />);
+      await waitFor(() => expect(validateCheckoutBalance).toHaveBeenCalledWith({
+        walletAddress: STELLAR_ADDR_A, totalPrice: 5, estimatedGas: 0.00002,
+      }));
     });
 
     it("disables checkout and shows an insufficient balance warning when balance is too low", async () => {
@@ -340,21 +367,6 @@ describe("CheckoutInvoice", () => {
       await waitFor(() =>
         expect(screen.getByRole("button", { name: /Initiate Checkout/i })).toBeDisabled()
       );
-    });
-  });
-
-  describe("tax / total formatting edge cases", () => {
-    it("renders a zero-fee invoice correctly", async () => {
-      render(<CheckoutInvoice {...defaultProps} estimatedFees={0} />);
-      expect(await screen.findByText(/10\.000 XLM/)).toBeInTheDocument();
-    });
-
-    it("does not render a negative total when promo exceeds subtotal", async () => {
-      const promo = { code: "ALL", discountPercent: 150 };
-      render(<CheckoutInvoice {...defaultProps} promoCode={promo} subtotal={5} />);
-      await screen.findByText(/Initiate Checkout/i);
-      const totalEl = screen.getByText(/XLM$/, { selector: ".text-blue-600, .text-blue-400" });
-      expect(parseFloat(totalEl.textContent)).toBeGreaterThanOrEqual(0);
     });
   });
 

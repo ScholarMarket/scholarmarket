@@ -130,7 +130,7 @@ The complete material record combines both storage entries:
 | Function | Auth required | Description |
 | --- | --- | --- |
 | `register_material` | Creator | Creates a new material listing |
-| `update_sale_terms` | Creator | Updates prices and payout splits |
+| `update_sale_terms` | Creator | Updates prices and payout splits (rejected for Archived materials) |
 | `set_material_status` | Creator or admin | Changes material status |
 | `set_material_paused` | Creator or admin | Pauses/unpauses a material |
 | `get_material` | None (public) | Returns the full MaterialRecord |
@@ -147,7 +147,8 @@ The complete material record combines both storage entries:
 | --- | --- | --- |
 | `MaterialRegisteredEvent` | New material created | material_id, creator, metadata, quotes, payout_shares |
 | `MaterialSaleTermsUpdatedEvent` | Prices or payouts changed | material_id, new quotes, new payout_shares |
-| `MaterialStatusUpdatedEvent` | Status changed | material_id, new status |
+| `MaterialStatusChangedEvent` | Status changed (once per real change) | material_id, paused, new status |
+| `MaterialDelistedEvent` | Material delisted, alongside the status event | material_id, actor, reason_code |
 | `AssetPolicyUpdatedEvent` | Asset allowlist changed | asset address, enabled flag |
 
 ---
